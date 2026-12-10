@@ -1,0 +1,62 @@
+"""Acceso a datos puro de `Conversacion`. Tenant-scoped: toda
+conversación pertenece a un tenant y se lee siempre en su contexto."""
+
+from uuid import UUID
+
+from sqlalchemy import func
+
+from app.core.database.tenant_repository import TenantScopedRepository
+from app.crm.enums.crm_enums import EstadoConversacion
+from app.crm.models.conversacion_model import Conversacion
+
+
+class ConversacionRepository(TenantScopedRepository[Conversacion]):
+    model = Conversacion
+
+    def _query_listado(
+        self,
+        estado: EstadoConversacion | None,
+        asignado: bool | None,
+    ):
+        query = self.scoped()
+        if estado is not None:
+            query = query.where(Conversacion.estado == estado)
+        if asignado is True:
+            query = query.where(Conversacion.asignado_usuario_id.is_not(None))
+        elif asignado is False:
+            query = query.where(Conversacion.asignado_usuario_id.is_(None))
+        return query
+
+    async def obtener_por_public_id(self, public_id: UUID) -> Conversacion | None:
+        resultado = await self.session.execute(
+            self.scoped().where(Conversacion.public_id == public_id)
+        )
+        return resultado.scalars().first()
+
+    async def listar(
+        self,
+        limite: int,
+        desplazamiento: int,
+        estado: EstadoConversacion | None = None,
+        asignado: bool | None = None,
+    ) -> list[Conversacion]:
+        resultado = await self.session.execute(
+            self._query_listado(estado, asignado)
+            .order_by(
+                Conversacion.ultimo_mensaje_en.desc().nulls_last(),
+                Conversacion.id.desc(),
+            )
+            .limit(limite)
+            .offset(desplazamiento)
+        )
+        return list(resultado.scalars().all())
+
+    async def contar(
+        self,
+        estado: EstadoConversacion | None = None,
+        asignado: bool | None = None,
+    ) -> int:
+        resultado = await self.session.execute(
+            self._query_listado(estado, asignado).with_only_columns(func.count())
+        )
+        return resultado.scalar_one()

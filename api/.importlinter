@@ -64,6 +64,15 @@ layers =
     app.billing.repositories
     app.billing.models
 
+[importlinter:contract:crm-layers]
+name = Capas de crm
+type = layers
+layers =
+    app.crm.controllers
+    app.crm.services
+    app.crm.repositories
+    app.crm.models
+
 [importlinter:contract:auth-no-cross-domain]
 name = auth no importa repositories/models de otros dominios
 type = forbidden
@@ -83,6 +92,8 @@ forbidden_modules =
     app.app_platform.models
     app.billing.repositories
     app.billing.models
+    app.crm.repositories
+    app.crm.models
 
 [importlinter:contract:audiences-no-cross-domain]
 name = audiences no importa repositories/models de otros dominios
@@ -103,6 +114,8 @@ forbidden_modules =
     app.app_platform.models
     app.billing.repositories
     app.billing.models
+    app.crm.repositories
+    app.crm.models
 
 [importlinter:contract:contacts-no-cross-domain]
 name = contacts no importa repositories/models de otros dominios
@@ -123,6 +136,8 @@ forbidden_modules =
     app.app_platform.models
     app.billing.repositories
     app.billing.models
+    app.crm.repositories
+    app.crm.models
 
 [importlinter:contract:templates-no-cross-domain]
 name = templates no importa repositories/models de otros dominios
@@ -143,6 +158,8 @@ forbidden_modules =
     app.app_platform.models
     app.billing.repositories
     app.billing.models
+    app.crm.repositories
+    app.crm.models
 
 [importlinter:contract:messaging-no-cross-domain]
 name = messaging no importa repositories/models de otros dominios
@@ -163,6 +180,8 @@ forbidden_modules =
     app.app_platform.models
     app.billing.repositories
     app.billing.models
+    app.crm.repositories
+    app.crm.models
 
 [importlinter:contract:app_platform-no-cross-domain]
 name = app_platform no importa repositories/models de otros dominios
@@ -183,6 +202,8 @@ forbidden_modules =
     app.messaging.models
     app.billing.repositories
     app.billing.models
+    app.crm.repositories
+    app.crm.models
 
 [importlinter:contract:billing-no-cross-domain]
 name = billing no importa repositories/models de otros dominios
@@ -203,3 +224,27 @@ forbidden_modules =
     app.messaging.models
     app.app_platform.repositories
     app.app_platform.models
+    app.crm.repositories
+    app.crm.models
+
+[importlinter:contract:crm-no-cross-domain]
+name = crm no importa repositories/models de otros dominios
+type = forbidden
+allow_indirect_imports = True
+source_modules =
+    app.crm
+forbidden_modules =
+    app.audiences.repositories
+    app.audiences.models
+    app.auth.repositories
+    app.auth.models
+    app.contacts.repositories
+    app.contacts.models
+    app.templates.repositories
+    app.templates.models
+    app.messaging.repositories
+    app.messaging.models
+    app.app_platform.repositories
+    app.app_platform.models
+    app.billing.repositories
+    app.billing.models

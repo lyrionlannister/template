@@ -27,6 +27,14 @@ from app.contacts.models import (  # noqa: F401
     contacto_rechazado_model,
     importacion_contacto_model,
 )
+from app.crm.models import (  # noqa: F401
+    conversacion_model,
+    embudo_model,
+    etapa_embudo_model,
+    mensaje_model,
+    nota_contacto_model,
+    oportunidad_model,
+)
 from app.messaging.models import (  # noqa: F401
     conexion_whatsapp_model,
     plantilla_otp_plataforma_model,

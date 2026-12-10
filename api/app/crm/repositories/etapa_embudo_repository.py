@@ -1,0 +1,30 @@
+"""Acceso a datos puro de `EtapaEmbudo`. Tenant-scoped: toda etapa
+pertenece a un tenant y se lee siempre en su contexto."""
+
+from app.core.database.tenant_repository import TenantScopedRepository
+from app.crm.models.etapa_embudo_model import EtapaEmbudo
+
+
+class EtapaEmbudoRepository(TenantScopedRepository[EtapaEmbudo]):
+    model = EtapaEmbudo
+
+    async def listar_por_embudo(self, embudo_id: int) -> list[EtapaEmbudo]:
+        resultado = await self.session.execute(
+            self.scoped()
+            .where(EtapaEmbudo.embudo_id == embudo_id)
+            .order_by(EtapaEmbudo.posicion, EtapaEmbudo.id)
+        )
+        return list(resultado.scalars().all())
+
+    async def listar_por_embudos(self, embudo_ids: list[int]) -> list[EtapaEmbudo]:
+        """Etapas de varios embudos en una sola consulta, ordenadas por
+        embudo y posición -- para armar el tablero sin un query por
+        embudo."""
+        if not embudo_ids:
+            return []
+        resultado = await self.session.execute(
+            self.scoped()
+            .where(EtapaEmbudo.embudo_id.in_(embudo_ids))
+            .order_by(EtapaEmbudo.embudo_id, EtapaEmbudo.posicion)
+        )
+        return list(resultado.scalars().all())
