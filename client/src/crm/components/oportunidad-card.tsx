@@ -1,14 +1,16 @@
 import type { FC } from "react";
 import { CalendarDays, MoreVertical } from "lucide-react";
 import { Dropdown } from "../../ui/components/dropdown";
+import type { DropdownItemData } from "../../ui/props/dropdown-props";
 import { Pill } from "../../ui/components/pill";
 import { formatFecha } from "../../shared/utils/format-fecha";
-import type { EtapaEmbudo, Oportunidad } from "../types/crm";
+import type { Embudo, EtapaEmbudo, Oportunidad } from "../types/crm";
 import { formatMoneda } from "../utils/crm-utils";
 
 interface OportunidadCardProps {
   oportunidad: Oportunidad;
   etapas: EtapaEmbudo[];
+  embudos: Embudo[];
   onMover: (oportunidad: Oportunidad, etapaPublicId: string) => void;
 }
 
@@ -27,9 +29,34 @@ const ESTADO_LABEL: Record<Oportunidad["estado"], string> = {
 export const OportunidadCard: FC<OportunidadCardProps> = ({
   oportunidad,
   etapas,
+  embudos,
   onMover,
 }) => {
   const otrasEtapas = etapas.filter((etapa) => etapa.publicId !== oportunidad.etapaPublicId);
+  // Mover a otro embudo: los demás embudos del tenant con sus etapas.
+  // El arrastre del Kanban se queda dentro del mismo embudo; el cambio
+  // de embudo es solo por este menú.
+  const otrosEmbudos = embudos.filter((embudo) => embudo.publicId !== oportunidad.embudoPublicId);
+  const itemsMenu: DropdownItemData[] = [
+    { kind: "header", label: "Mover a" },
+    ...otrasEtapas.map((etapa) => ({
+      label: etapa.nombre,
+      onClick: () => onMover(oportunidad, etapa.publicId),
+    })),
+    ...(otrosEmbudos.length > 0
+      ? [
+          { kind: "separator" as const },
+          { kind: "header" as const, label: "Mover a otro embudo" },
+          ...otrosEmbudos.flatMap((embudo) => [
+            { kind: "header" as const, label: embudo.nombre },
+            ...embudo.etapas.map((etapa) => ({
+              label: etapa.nombre,
+              onClick: () => onMover(oportunidad, etapa.publicId),
+            })),
+          ]),
+        ]
+      : []),
+  ];
   return (
     <article
       draggable
@@ -50,13 +77,7 @@ export const OportunidadCard: FC<OportunidadCardProps> = ({
               <MoreVertical className="size-4" aria-hidden />
             </span>
           }
-          items={[
-            { kind: "header", label: "Mover a" },
-            ...otrasEtapas.map((etapa) => ({
-              label: etapa.nombre,
-              onClick: () => onMover(oportunidad, etapa.publicId),
-            })),
-          ]}
+          items={itemsMenu}
         />
       </div>
       <p className="text-[13px] font-semibold mt-1">{formatMoneda(oportunidad.valor, oportunidad.moneda)}</p>

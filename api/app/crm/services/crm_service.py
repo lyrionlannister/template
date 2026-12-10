@@ -48,7 +48,6 @@ from app.crm.exceptions import (
     ConversacionNoEncontradaError,
     EmbudoNoEncontradoError,
     EtapaEmbudoNoEncontradaError,
-    EtapaNoPerteneceAlEmbudoError,
     FueraDeVentanaError,
     OportunidadNoEncontradaError,
     PlantillaCanalNoCoincideError,
@@ -470,9 +469,11 @@ class CrmService:
     async def mover_etapa(
         self, oportunidad_public_id: UUID, etapa_public_id: UUID
     ) -> OportunidadRespuesta:
-        """Mover la oportunidad a otra etapa de SU embudo. La etapa debe
-        pertenecer al mismo embudo; el `estado` se deriva de la etapa
-        destino (ganada/perdida si es terminal, abierta si no)."""
+        """Mover la oportunidad a otra etapa, del mismo embudo o de otro
+        embudo del tenant. Al cambiar de embudo se actualizan `etapa_id`
+        y `embudo_id` (al embudo de la etapa destino); el `estado` se
+        deriva de la etapa destino (ganada/perdida si es terminal,
+        abierta si no)."""
 
         oportunidad = await self.oportunidad_repository.obtener_por_public_id(
             oportunidad_public_id
@@ -488,12 +489,8 @@ class CrmService:
             raise EtapaEmbudoNoEncontradaError(
                 "La etapa no existe o no pertenece a esta organización."
             )
-        if etapa.embudo_id != oportunidad.embudo_id:
-            raise EtapaNoPerteneceAlEmbudoError(
-                "La etapa es de otro embudo: una oportunidad solo se mueve "
-                "entre etapas de su propio embudo."
-            )
         oportunidad.etapa_id = etapa.id
+        oportunidad.embudo_id = etapa.embudo_id
         oportunidad.estado = (
             EstadoOportunidad.ganada
             if etapa.es_ganada

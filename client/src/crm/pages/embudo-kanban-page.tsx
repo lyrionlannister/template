@@ -29,6 +29,7 @@ export const EmbudoKanbanPage: FC = () => {
   const [usuario, setUsuario] = useState<Usuario | null>(null);
   const [plan, setPlan] = useState<Plan | null>(null);
   const [embudo, setEmbudo] = useState<Embudo | null>(null);
+  const [embudos, setEmbudos] = useState<Embudo[]>([]);
   const [oportunidades, setOportunidades] = useState<Oportunidad[]>([]);
   const [totales, setTotales] = useState<TotalEtapa[]>([]);
   const [totalOportunidades, setTotalOportunidades] = useState(0);
@@ -44,6 +45,7 @@ export const EmbudoKanbanPage: FC = () => {
     setError(null);
     try {
       const embudos = await listarEmbudos();
+      setEmbudos(embudos);
       const actual = embudos.find((item) => item.publicId === embudoPublicId) ?? null;
       setEmbudo(actual);
       if (!actual) return;
@@ -213,6 +215,7 @@ export const EmbudoKanbanPage: FC = () => {
                         key={oportunidad.publicId}
                         oportunidad={oportunidad}
                         etapas={embudo.etapas}
+                        embudos={embudos}
                         onMover={(item, etapaDestino) => void mover(item, etapaDestino)}
                       />
                     ))

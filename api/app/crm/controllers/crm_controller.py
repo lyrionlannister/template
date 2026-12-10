@@ -22,7 +22,6 @@ from app.crm.exceptions import (
     ConversacionNoEncontradaError,
     EmbudoNoEncontradoError,
     EtapaEmbudoNoEncontradaError,
-    EtapaNoPerteneceAlEmbudoError,
     FueraDeVentanaError,
     OportunidadNoEncontradaError,
     PlantillaCanalNoCoincideError,
@@ -238,7 +237,3 @@ async def mover_oportunidad_etapa(
         EmbudoNoEncontradoError,
     ) as error:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(error)) from error
-    except EtapaNoPerteneceAlEmbudoError as error:
-        raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_CONTENT, str(error)
-        ) from error

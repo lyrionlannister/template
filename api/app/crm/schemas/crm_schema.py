@@ -84,8 +84,9 @@ class CambiarEstadoConversacionRequest(BaseSchema):
 
 
 class MoverEtapaOportunidadRequest(BaseSchema):
-    """Mover la oportunidad a otra etapa de SU embudo. El `estado` se
-    deriva de la etapa destino (ganada/perdida si es terminal)."""
+    """Mover la oportunidad a otra etapa, del mismo embudo o de otro
+    embudo del tenant. El `estado` se deriva de la etapa destino
+    (ganada/perdida si es terminal)."""
 
     etapa_public_id: UUID
 

@@ -38,8 +38,3 @@ class OportunidadNoEncontradaError(ValueError):
 
 class EtapaEmbudoNoEncontradaError(ValueError):
     """La etapa no existe o no pertenece a esta organización."""
-
-
-class EtapaNoPerteneceAlEmbudoError(ValueError):
-    """La etapa es de otro embudo: una oportunidad solo se mueve entre
-    etapas de su propio embudo."""
