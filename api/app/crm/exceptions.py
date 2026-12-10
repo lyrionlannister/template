@@ -30,3 +30,16 @@ class PlantillaCanalNoCoincideError(ValueError):
 class TextoLibreNoSoportadoError(ValueError):
     """La respuesta con texto libre solo está disponible para WhatsApp;
     para SMS/RCS hay que usar una plantilla en este incremento."""
+
+
+class OportunidadNoEncontradaError(ValueError):
+    """La oportunidad no existe o no pertenece a esta organización."""
+
+
+class EtapaEmbudoNoEncontradaError(ValueError):
+    """La etapa no existe o no pertenece a esta organización."""
+
+
+class EtapaNoPerteneceAlEmbudoError(ValueError):
+    """La etapa es de otro embudo: una oportunidad solo se mueve entre
+    etapas de su propio embudo."""

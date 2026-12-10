@@ -42,11 +42,15 @@ from app.crm.enums.crm_enums import (
     DireccionMensaje,
     EstadoConversacion,
     EstadoMensaje,
+    EstadoOportunidad,
 )
 from app.crm.exceptions import (
     ConversacionNoEncontradaError,
     EmbudoNoEncontradoError,
+    EtapaEmbudoNoEncontradaError,
+    EtapaNoPerteneceAlEmbudoError,
     FueraDeVentanaError,
+    OportunidadNoEncontradaError,
     PlantillaCanalNoCoincideError,
     RespuestaSinContenidoError,
     TextoLibreNoSoportadoError,
@@ -461,6 +465,58 @@ class CrmService:
             total=total,
             pagina=pagina,
             por_pagina=por_pagina,
+        )
+
+    async def mover_etapa(
+        self, oportunidad_public_id: UUID, etapa_public_id: UUID
+    ) -> OportunidadRespuesta:
+        """Mover la oportunidad a otra etapa de SU embudo. La etapa debe
+        pertenecer al mismo embudo; el `estado` se deriva de la etapa
+        destino (ganada/perdida si es terminal, abierta si no)."""
+
+        oportunidad = await self.oportunidad_repository.obtener_por_public_id(
+            oportunidad_public_id
+        )
+        if oportunidad is None:
+            raise OportunidadNoEncontradaError(
+                "La oportunidad no existe o no pertenece a esta organización."
+            )
+        etapa = await self.etapa_embudo_repository.obtener_por_public_id(
+            etapa_public_id
+        )
+        if etapa is None:
+            raise EtapaEmbudoNoEncontradaError(
+                "La etapa no existe o no pertenece a esta organización."
+            )
+        if etapa.embudo_id != oportunidad.embudo_id:
+            raise EtapaNoPerteneceAlEmbudoError(
+                "La etapa es de otro embudo: una oportunidad solo se mueve "
+                "entre etapas de su propio embudo."
+            )
+        oportunidad.etapa_id = etapa.id
+        oportunidad.estado = (
+            EstadoOportunidad.ganada
+            if etapa.es_ganada
+            else (
+                EstadoOportunidad.perdida
+                if etapa.es_perdida
+                else EstadoOportunidad.abierta
+            )
+        )
+        oportunidad = await self.oportunidad_repository.update(oportunidad)
+        await self.session.commit()
+        embudo = await self.embudo_repository.get_by_id(oportunidad.embudo_id)
+        if embudo is None:  # No debería pasar: la FK con CASCADE lo garantiza.
+            raise EmbudoNoEncontradoError(
+                "El embudo no existe o no pertenece a esta organización."
+            )
+        etapas = await self.etapa_embudo_repository.listar_por_embudo(embudo.id)
+        etapas_por_id = {e.id: e for e in etapas}
+        contactos, usuarios = await self._resolver_contactos_oportunidades(
+            [oportunidad]
+        )
+        return self._a_oportunidad_respuesta(
+            oportunidad, embudo, etapas_por_id, contactos, usuarios
         )
 
     async def _resolver_contexto(

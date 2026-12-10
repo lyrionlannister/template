@@ -21,7 +21,10 @@ from app.crm.enums.crm_enums import EstadoConversacion
 from app.crm.exceptions import (
     ConversacionNoEncontradaError,
     EmbudoNoEncontradoError,
+    EtapaEmbudoNoEncontradaError,
+    EtapaNoPerteneceAlEmbudoError,
     FueraDeVentanaError,
+    OportunidadNoEncontradaError,
     PlantillaCanalNoCoincideError,
     RespuestaSinContenidoError,
     TextoLibreNoSoportadoError,
@@ -35,7 +38,9 @@ from app.crm.schemas.crm_schema import (
     ConversacionRespuesta,
     EmbudoRespuesta,
     MensajeRespuesta,
+    MoverEtapaOportunidadRequest,
     OportunidadesPaginadasRespuesta,
+    OportunidadRespuesta,
     ResponderConversacionRequest,
 )
 from app.messaging.exceptions import (
@@ -213,3 +218,27 @@ async def marcar_conversacion_leida(
         return await service.marcar_leido(conversacion_public_id)
     except ConversacionNoEncontradaError as error:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(error)) from error
+
+
+@router.patch(
+    "/oportunidades/{oportunidad_public_id}/etapa",
+    response_model=OportunidadRespuesta,
+)
+async def mover_oportunidad_etapa(
+    oportunidad_public_id: UUID,
+    body: MoverEtapaOportunidadRequest,
+    sesion: SesionActual,
+    service: CrmServiceDep,
+) -> OportunidadRespuesta:
+    try:
+        return await service.mover_etapa(oportunidad_public_id, body.etapa_public_id)
+    except (
+        OportunidadNoEncontradaError,
+        EtapaEmbudoNoEncontradaError,
+        EmbudoNoEncontradoError,
+    ) as error:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, str(error)) from error
+    except EtapaNoPerteneceAlEmbudoError as error:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, str(error)
+        ) from error

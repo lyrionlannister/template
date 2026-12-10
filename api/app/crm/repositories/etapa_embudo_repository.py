@@ -1,12 +1,20 @@
 """Acceso a datos puro de `EtapaEmbudo`. Tenant-scoped: toda etapa
 pertenece a un tenant y se lee siempre en su contexto."""
 
+from uuid import UUID
+
 from app.core.database.tenant_repository import TenantScopedRepository
 from app.crm.models.etapa_embudo_model import EtapaEmbudo
 
 
 class EtapaEmbudoRepository(TenantScopedRepository[EtapaEmbudo]):
     model = EtapaEmbudo
+
+    async def obtener_por_public_id(self, public_id: UUID) -> EtapaEmbudo | None:
+        resultado = await self.session.execute(
+            self.scoped().where(EtapaEmbudo.public_id == public_id)
+        )
+        return resultado.scalars().first()
 
     async def listar_por_embudo(self, embudo_id: int) -> list[EtapaEmbudo]:
         resultado = await self.session.execute(

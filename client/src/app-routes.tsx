@@ -22,6 +22,10 @@ import { ConfiguracionContactosPage } from "./contacts/pages/configuracion-conta
 import { ContactosPage } from "./contacts/pages/contactos-page";
 import { ImportarContactosPage } from "./contacts/pages/importar-contactos-page";
 import { ConectarWhatsappPage } from "./messaging/pages/conectar-whatsapp-page";
+import { BandejaPage } from "./crm/pages/bandeja-page";
+import { ConversacionDetallePage } from "./crm/pages/conversacion-detalle-page";
+import { EmbudosPage } from "./crm/pages/embudos-page";
+import { EmbudoKanbanPage } from "./crm/pages/embudo-kanban-page";
 import { NuevaPlantillaPage } from "./templates/pages/nueva-plantilla-page";
 import { PlantillaDetallePage } from "./templates/pages/plantilla-detalle-page";
 import { PlantillasPage } from "./templates/pages/plantillas-page";
@@ -61,6 +65,38 @@ export const AppRoutes: FC = () => (
       element={
         <ProtectedRoute>
           <SaldoPage />
+        </ProtectedRoute>
+      }
+    />
+    <Route
+      path="/crm/bandeja"
+      element={
+        <ProtectedRoute>
+          <BandejaPage />
+        </ProtectedRoute>
+      }
+    />
+    <Route
+      path="/crm/bandeja/:conversacionPublicId"
+      element={
+        <ProtectedRoute>
+          <ConversacionDetallePage />
+        </ProtectedRoute>
+      }
+    />
+    <Route
+      path="/crm/embudos"
+      element={
+        <ProtectedRoute>
+          <EmbudosPage />
+        </ProtectedRoute>
+      }
+    />
+    <Route
+      path="/crm/embudos/:embudoPublicId"
+      element={
+        <ProtectedRoute>
+          <EmbudoKanbanPage />
         </ProtectedRoute>
       }
     />

@@ -4,7 +4,9 @@ import {
   AudioWaveform,
   Banknote,
   ChevronsUpDown,
+  Columns3,
   Filter,
+  Inbox,
   Landmark,
   LayoutTemplate,
   LogOut,
@@ -28,6 +30,13 @@ import { cn } from "../../shared/utils/cn";
 // solo las areas que ya existen construidas, nunca dashboard/campanas
 // todavia.
 const NAV_GRUPOS = [
+  {
+    label: "CRM",
+    items: [
+      { label: "Bandeja", href: "/crm/bandeja", icon: Inbox },
+      { label: "Embudos", href: "/crm/embudos", icon: Columns3 },
+    ],
+  },
   {
     label: "Contactos",
     items: [

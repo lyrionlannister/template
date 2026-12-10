@@ -29,6 +29,12 @@ class TotalEtapa:
 class OportunidadRepository(TenantScopedRepository[Oportunidad]):
     model = Oportunidad
 
+    async def obtener_por_public_id(self, public_id: UUID) -> Oportunidad | None:
+        resultado = await self.session.execute(
+            self.scoped().where(Oportunidad.public_id == public_id)
+        )
+        return resultado.scalars().first()
+
     async def listar_por_embudo(
         self, embudo_id: int, limite: int, desplazamiento: int
     ) -> list[Oportunidad]:
