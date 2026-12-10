@@ -17,16 +17,25 @@ from app.crm.repositories.mensaje_repository import MensajeRepository
 from app.crm.repositories.nota_contacto_repository import NotaContactoRepository
 from app.crm.repositories.oportunidad_repository import OportunidadRepository
 from app.crm.services.crm_service import CrmService
+from app.messaging.dependencies import get_envio_mensaje_service
+from app.messaging.services.envio_mensaje_service import EnvioMensajeService
+from app.templates.dependencies import get_templates_service
+from app.templates.services.templates_service import TemplatesService
 
 
 def get_crm_service(
     session: Annotated[AsyncSession, Depends(get_db_session)],
     auth_service: Annotated[AuthService, Depends(get_auth_service)],
     contacts_service: Annotated[ContactsService, Depends(get_contacts_service)],
+    envio_service: Annotated[EnvioMensajeService, Depends(get_envio_mensaje_service)],
+    templates_service: Annotated[TemplatesService, Depends(get_templates_service)],
 ) -> CrmService:
     return CrmService(
+        session,
         auth_service,
         contacts_service,
+        envio_service,
+        templates_service,
         ConversacionRepository(session),
         MensajeRepository(session),
         NotaContactoRepository(session),

@@ -6,7 +6,7 @@ from uuid import UUID
 from sqlalchemy import func
 
 from app.core.database.tenant_repository import TenantScopedRepository
-from app.crm.enums.crm_enums import EstadoConversacion
+from app.crm.enums.crm_enums import CanalConversacion, EstadoConversacion
 from app.crm.models.conversacion_model import Conversacion
 
 
@@ -30,6 +30,21 @@ class ConversacionRepository(TenantScopedRepository[Conversacion]):
     async def obtener_por_public_id(self, public_id: UUID) -> Conversacion | None:
         resultado = await self.session.execute(
             self.scoped().where(Conversacion.public_id == public_id)
+        )
+        return resultado.scalars().first()
+
+    async def obtener_por_contacto_canal(
+        self, contacto_id: int, canal: CanalConversacion
+    ) -> Conversacion | None:
+        """La conversación única de un contacto en un canal (tenant +
+        contacto + canal). La usa la recepción para buscar o crear el
+        hilo de un entrante."""
+
+        resultado = await self.session.execute(
+            self.scoped().where(
+                Conversacion.contacto_id == contacto_id,
+                Conversacion.canal == canal,
+            )
         )
         return resultado.scalars().first()
 

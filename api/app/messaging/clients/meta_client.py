@@ -104,6 +104,33 @@ class MetaClient:
         respuesta.raise_for_status()
         return respuesta.json()
 
+    async def enviar_texto(
+        self,
+        *,
+        phone_number_id: str,
+        token_acceso: str,
+        telefono_destino: str,
+        texto: str,
+    ) -> dict[str, Any]:
+        """Texto libre por WhatsApp (respuesta dentro de la ventana de
+        24 h). Solo sirve dentro de la ventana: fuera de ella Meta rechaza
+        el texto libre y solo acepta plantilla aprobada. Sin vista previa
+        de enlaces: una respuesta de agente no debe disparar fetches."""
+
+        cuerpo = {
+            "messaging_product": "whatsapp",
+            "to": telefono_destino,
+            "type": "text",
+            "text": {"body": texto, "preview_url": False},
+        }
+        respuesta = await self._http.post(
+            f"/{phone_number_id}/messages",
+            json=cuerpo,
+            headers={"Authorization": f"Bearer {token_acceso}"},
+        )
+        respuesta.raise_for_status()
+        return respuesta.json()
+
     async def crear_plantilla_autenticacion(
         self,
         *,
@@ -129,7 +156,11 @@ class MetaClient:
                 {
                     "type": "BUTTONS",
                     "buttons": [
-                        {"type": "OTP", "otp_type": "COPY_CODE", "text": "Copiar código"}
+                        {
+                            "type": "OTP",
+                            "otp_type": "COPY_CODE",
+                            "text": "Copiar código",
+                        }
                     ],
                 },
             ],

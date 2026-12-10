@@ -63,6 +63,26 @@ class ConversacionDetalleRespuesta(BaseSchema):
     por_pagina: int
 
 
+class ResponderConversacionRequest(BaseSchema):
+    """Responder desde la bandeja. Una de las dos, no las dos: texto libre
+    (dentro de la ventana de 24 h de WhatsApp) o plantilla aprobada
+    (siempre, y obligatoria fuera de ventana)."""
+
+    cuerpo: str | None = None
+    plantilla_public_id: UUID | None = None
+
+
+class AsignarConversacionRequest(BaseSchema):
+    """Asignar la conversación a un agente del tenant. `None` la deja sin
+    asignar."""
+
+    asignado_usuario_public_id: UUID | None = None
+
+
+class CambiarEstadoConversacionRequest(BaseSchema):
+    estado: EstadoConversacion
+
+
 class EtapaEmbudoRespuesta(BaseSchema):
     public_id: UUID
     nombre: str

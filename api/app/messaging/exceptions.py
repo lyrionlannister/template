@@ -17,3 +17,11 @@ class PlantillaOtpPlataformaNoEncontradaError(ValueError):
 class CanalNoPermitidoEnSentError(ValueError):
     """El cliente de Sent.dm solo envía sms o rcs -- nunca whatsapp. Ver
     "Garantía: WhatsApp nunca por Sent.dm" en api/CLAUDE.md."""
+
+
+class FirmaWebhookInvalidaError(ValueError):
+    """La firma X-Hub-Signature-256 no coincide con el app secret de Meta."""
+
+
+class PayloadWebhookInvalidoError(ValueError):
+    """El cuerpo del webhook no es JSON válido."""

@@ -80,3 +80,20 @@ class EnvioMensajeService:
             idioma=_IDIOMA_PLANTILLA_DEFAULT,
             parametros_posicionales=parametros_posicionales,
         )
+
+    async def enviar_texto(self, contacto_public_id: UUID, texto: str) -> dict:
+        """Texto libre por WhatsApp. Solo WhatsApp: SMS/RCS no tienen
+        texto libre en este incremento (SentClient solo envía plantillas).
+        No valida la ventana de 24 h: eso es regla de la bandeja (CRM),
+        no del envío; quien llama debe haberla chequeado antes."""
+
+        contacto = await self.contacts_service.obtener_contacto(contacto_public_id)
+        conexion = await self.conexion_service.obtener_para_envio()
+        token_acceso = credenciales_cipher.descifrar(conexion.token_acceso_cifrado)
+
+        return await self.meta_client.enviar_texto(
+            phone_number_id=conexion.phone_number_id,
+            token_acceso=token_acceso,
+            telefono_destino=contacto.telefono,
+            texto=texto,
+        )

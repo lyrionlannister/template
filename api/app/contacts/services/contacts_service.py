@@ -62,7 +62,7 @@ from app.contacts.schemas.contacto_schema import ContactoRespuesta
 from app.contacts.schemas.filtro_schema import FiltroAudiencia
 from app.contacts.utils.telefono_utils import normalizar_telefono_e164
 from app.core.database.session import async_session_factory
-from app.core.database.tenant_context import set_current_tenant
+from app.core.database.tenant_context import get_current_tenant_id, set_current_tenant
 from app.core.tools.file_tools import (
     neutralize_formulas,
     read_tabular,
@@ -237,6 +237,26 @@ class ContactsService:
                 "El contacto no existe o no pertenece a esta organización."
             )
         return contacto
+
+    async def obtener_o_crear_por_telefono(self, telefono: str) -> Contacto:
+        """Contacto por teléfono E.164, creándolo con variables vacías si
+        no existe. Lo usa la recepción de WhatsApp: un mensaje entrante
+        de un número nuevo crea el contacto en el acto, sin importación.
+        No se aplica el límite de filas del plan: un mensaje entrante de
+        un cliente real nunca se pierde por límite; el límite es de
+        importación masiva, no de recepción. No hace commit: quien llama
+        (el webhook) commitea el lote completo."""
+
+        contacto = await self.contacto_repository.obtener_por_telefono(telefono)
+        if contacto is not None:
+            return contacto
+        return await self.contacto_repository.add(
+            Contacto(
+                tenant_id=get_current_tenant_id(),
+                telefono=telefono,
+                variables={},
+            )
+        )
 
     async def obtener_estado_importacion(self, public_id: UUID) -> ImportacionContacto:
         importacion = await self.importacion_repository.obtener_por_public_id(public_id)

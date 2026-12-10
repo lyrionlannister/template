@@ -95,6 +95,11 @@ class MessagingSettings(_ConfigBase):
     meta_app_secret: SecretStr
     meta_config_id: str
     meta_graph_api_version: str = "v27.0"
+    # Token de verificación del webhook de WhatsApp (Meta): se inventa
+    # aquí y se pega el mismo valor en la configuración del webhook en
+    # developers.facebook.com. La firma HMAC del webhook usa el app
+    # secret (`meta_app_secret`), no este token.
+    whatsapp_verify_token: SecretStr
     credenciales_cipher_key: SecretStr
     # Identidad de WhatsApp de PLATAFORMA (OTP de login): nunca la de un
     # tenant. System user con acceso total sobre la app y la cuenta de

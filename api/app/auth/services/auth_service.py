@@ -5,6 +5,7 @@ import logging
 import secrets
 from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
+from uuid import UUID
 
 import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -272,6 +273,12 @@ class AuthService:
 
     async def obtener_usuario(self, usuario_id: int) -> Usuario | None:
         return await self.usuario_repository.get_by_id(usuario_id)
+
+    async def obtener_usuario_por_public_id(self, public_id: UUID) -> Usuario | None:
+        """Usuario por `public_id`, solo del tenant en contexto (ver
+        `UsuarioRepository.obtener_por_public_id`)."""
+
+        return await self.usuario_repository.obtener_por_public_id(public_id)
 
     async def _obtener_plan_del_tenant(self, tenant_id: int):
         tenant = await self.tenant_repository.get_by_id(tenant_id)

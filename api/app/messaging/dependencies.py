@@ -23,6 +23,7 @@ from app.messaging.services.envio_mensaje_service import EnvioMensajeService
 from app.messaging.services.plantilla_otp_plataforma_service import (
     PlantillaOtpPlataformaService,
 )
+from app.messaging.services.recepcion_whatsapp_service import RecepcionWhatsappService
 from app.templates.dependencies import get_templates_service
 from app.templates.services.templates_service import TemplatesService
 
@@ -83,6 +84,22 @@ def get_envio_mensaje_service(
 
 EnvioMensajeServiceDep = Annotated[
     EnvioMensajeService, Depends(get_envio_mensaje_service)
+]
+
+
+def get_recepcion_whatsapp_service(
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    contacts_service: Annotated[ContactsService, Depends(get_contacts_service)],
+) -> RecepcionWhatsappService:
+    # Sin `CrmService` en el constructor (ver `recepcion_whatsapp_service`):
+    # el controlador lo inyecta como parámetro de `procesar_webhook`.
+    return RecepcionWhatsappService(
+        session, ConexionWhatsappRepository(session), contacts_service
+    )
+
+
+RecepcionWhatsappServiceDep = Annotated[
+    RecepcionWhatsappService, Depends(get_recepcion_whatsapp_service)
 ]
 
 

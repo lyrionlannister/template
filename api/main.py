@@ -45,6 +45,9 @@ from app.messaging.controllers.messaging_controller import (
 from app.messaging.controllers.plantilla_otp_plataforma_controller import (
     router as plantilla_otp_plataforma_router,
 )
+from app.messaging.controllers.webhook_whatsapp_controller import (
+    router as webhook_whatsapp_router,
+)
 from app.templates.controllers.templates_controller import (
     router as templates_router,
 )
@@ -72,6 +75,7 @@ app.include_router(contacts_router)
 app.include_router(audiences_router)
 app.include_router(templates_router)
 app.include_router(messaging_router)
+app.include_router(webhook_whatsapp_router)
 app.include_router(plantilla_otp_plataforma_router)
 app.include_router(crm_router)
 

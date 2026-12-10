@@ -5,6 +5,7 @@ conversación se lee en orden cronológico (el más viejo primero)."""
 from sqlalchemy import func
 
 from app.core.database.tenant_repository import TenantScopedRepository
+from app.crm.enums.crm_enums import DireccionMensaje
 from app.crm.models.mensaje_model import Mensaje
 
 
@@ -30,3 +31,19 @@ class MensajeRepository(TenantScopedRepository[Mensaje]):
             .with_only_columns(func.count())
         )
         return resultado.scalar_one()
+
+    async def obtener_ultimo_entrante(self, conversacion_id: int) -> Mensaje | None:
+        """El mensaje entrante más reciente de la conversación. La ventana
+        de 24 h de WhatsApp se mide desde él: solo un mensaje del
+        contacto abre la ventana, una respuesta propia no la extiende."""
+
+        resultado = await self.session.execute(
+            self.scoped()
+            .where(
+                Mensaje.conversacion_id == conversacion_id,
+                Mensaje.direccion == DireccionMensaje.entrante,
+            )
+            .order_by(Mensaje.creado_en.desc(), Mensaje.id.desc())
+            .limit(1)
+        )
+        return resultado.scalars().first()
