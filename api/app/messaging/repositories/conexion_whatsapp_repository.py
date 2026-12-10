@@ -30,6 +30,20 @@ class ConexionWhatsappRepository(TenantScopedRepository[ConexionWhatsapp]):
         )
         return resultado.scalars().first()
 
+    async def obtener_por_tenant_id(self, tenant_id: int) -> ConexionWhatsapp | None:
+        """Primera conexión de un tenant, sin scope: el webhook dinámico
+        (público, sin sesión) no tiene tenant en contexto. Un tenant usa
+        un solo origen de app para todos sus números (ver el modelo): si
+        mezcla, la URL dinámica resuelve con la primera conexión."""
+
+        resultado = await self.session.execute(
+            select(ConexionWhatsapp)
+            .where(ConexionWhatsapp.tenant_id == tenant_id)
+            .order_by(ConexionWhatsapp.id)
+            .limit(1)
+        )
+        return resultado.scalars().first()
+
     async def listar(self) -> list[ConexionWhatsapp]:
         return await self.get_all()
 

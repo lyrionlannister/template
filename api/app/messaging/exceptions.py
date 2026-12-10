@@ -25,3 +25,15 @@ class FirmaWebhookInvalidaError(ValueError):
 
 class PayloadWebhookInvalidoError(ValueError):
     """El cuerpo del webhook no es JSON válido."""
+
+
+class TenantWebhookNoEncontradoError(ValueError):
+    """El tenant de la URL dinámica del webhook no existe, no tiene una
+    conexión de WhatsApp, o su conexión con app propia no tiene las
+    credenciales completas."""
+
+
+class TenantWebhookNoCoincideError(ValueError):
+    """El phone_number_id del evento no pertenece al tenant de la URL del
+    webhook: la ruta dinámica no sirve para inyectar eventos de otro
+    tenant."""

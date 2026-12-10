@@ -31,10 +31,13 @@ import hashlib
 import hmac
 import json
 import logging
+from dataclasses import dataclass
 from typing import Any
+from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth.services.auth_service import AuthService
 from app.contacts.exceptions import (
     TelefonoInvalidoError,
     TelefonoSinCodigoDePaisError,
@@ -43,11 +46,15 @@ from app.contacts.services.contacts_service import ContactsService
 from app.contacts.utils.telefono_utils import normalizar_telefono_e164
 from app.core.config.settings import get_settings
 from app.core.database.tenant_context import set_current_tenant
+from app.core.security import credenciales_cipher
 from app.crm.enums.crm_enums import CanalConversacion
 from app.crm.services.crm_service import CrmService
+from app.messaging.enums.messaging_enums import OrigenAppConexion
 from app.messaging.exceptions import (
     FirmaWebhookInvalidaError,
     PayloadWebhookInvalidoError,
+    TenantWebhookNoCoincideError,
+    TenantWebhookNoEncontradoError,
 )
 from app.messaging.repositories.conexion_whatsapp_repository import (
     ConexionWhatsappRepository,
@@ -67,28 +74,95 @@ _TEXTO_POR_TIPO_SIN_CUERPO = {
 }
 
 
+@dataclass(frozen=True)
+class CredencialesWebhook:
+    """Con qué se verifica el webhook de un tenant: su app secret, su
+    verify token y su id interno (para cruzar que los eventos sean suyos).
+    Nunca se registra en logs ni se devuelve en la API."""
+
+    app_secret: str
+    verify_token: str
+    tenant_id: int
+
+
 class RecepcionWhatsappService:
     def __init__(
         self,
         session: AsyncSession,
         conexion_repository: ConexionWhatsappRepository,
         contacts_service: ContactsService,
+        auth_service: AuthService,
     ):
         self.session = session
         self.conexion_repository = conexion_repository
         self.contacts_service = contacts_service
+        self.auth_service = auth_service
 
-    def verificar_firma(self, cuerpo_crudo: bytes, firma: str | None) -> bool:
-        """HMAC-SHA256 del cuerpo crudo con el app secret de Meta
-        (`META_APP_SECRET`), comparado en tiempo constante. La firma de
-        Meta viene como `sha256=<hex>`."""
+    async def resolver_credenciales_por_tenant(
+        self, tenant_public_id: UUID
+    ) -> CredencialesWebhook:
+        """Credenciales con las que se verifica el webhook dinámico de un
+        tenant (`/webhooks/whatsapp/{tenant_public_id}`).
+
+        Con app `propia`: el app secret y el verify token SON los del
+        tenant (descifrados de su conexión). Con app `pulso`: los globales
+        de Pulso. Si el tenant no existe, no tiene conexión, o su conexión
+        con app propia no tiene las credenciales completas, no hay con qué
+        verificar: 404, no 401 (no es una firma inválida, es una URL sin
+        destino)."""
+
+        tenant = await self.auth_service.obtener_tenant_por_public_id(tenant_public_id)
+        if tenant is None:
+            raise TenantWebhookNoEncontradoError(
+                "El tenant no existe o no tiene una conexión de WhatsApp."
+            )
+        conexion = await self.conexion_repository.obtener_por_tenant_id(tenant.id)
+        if conexion is None:
+            raise TenantWebhookNoEncontradoError(
+                "El tenant no tiene una conexión de WhatsApp."
+            )
+        if conexion.origen_app == OrigenAppConexion.propia:
+            if (
+                conexion.app_secret_cifrado is None
+                or conexion.verify_token_cifrado is None
+            ):
+                raise TenantWebhookNoEncontradoError(
+                    "La conexión con app propia no tiene las credenciales " "completas."
+                )
+            return CredencialesWebhook(
+                app_secret=credenciales_cipher.descifrar(conexion.app_secret_cifrado),
+                verify_token=credenciales_cipher.descifrar(
+                    conexion.verify_token_cifrado
+                ),
+                tenant_id=tenant.id,
+            )
+        ajustes = get_settings().messaging
+        return CredencialesWebhook(
+            app_secret=ajustes.meta_app_secret.get_secret_value(),
+            verify_token=ajustes.whatsapp_verify_token.get_secret_value(),
+            tenant_id=tenant.id,
+        )
+
+    def verificar_firma(
+        self, cuerpo_crudo: bytes, firma: str | None, secreto: str | None = None
+    ) -> bool:
+        """HMAC-SHA256 del cuerpo crudo con el app secret de Meta,
+        comparado en tiempo constante. La firma de Meta viene como
+        `sha256=<hex>`. Sin `secreto` se usa el global de Pulso
+        (`META_APP_SECRET`); la ruta dinámica pasa el del tenant."""
 
         if not firma:
             return False
-        secreto = get_settings().messaging.meta_app_secret.get_secret_value()
+        secreto_efectivo = (
+            secreto
+            if secreto is not None
+            else get_settings().messaging.meta_app_secret.get_secret_value()
+        )
         esperado = (
             "sha256="
-            + hmac.new(secreto.encode(), cuerpo_crudo, hashlib.sha256).hexdigest()
+            + hmac.new(
+                secreto_efectivo.encode(), cuerpo_crudo, hashlib.sha256
+            ).hexdigest()
         )
         return hmac.compare_digest(firma, esperado)
 
@@ -97,12 +171,20 @@ class RecepcionWhatsappService:
         cuerpo_crudo: bytes,
         firma: str | None,
         crm_service: CrmService,
+        secreto: str | None = None,
+        tenant_id_esperado: int | None = None,
     ) -> int:
         """Verifica la firma, parsea el payload y guarda los mensajes
         entrantes. Devuelve cuántos mensajes se procesaron. Hace un solo
-        commit al final del lote."""
+        commit al final del lote.
 
-        if not self.verificar_firma(cuerpo_crudo, firma):
+        `secreto`: app secret con el que se verifica la firma. Sin él, el
+        global de Pulso (ruta única). La ruta dinámica pasa el del tenant.
+        `tenant_id_esperado`: solo la ruta dinámica. Si un evento trae un
+        `phone_number_id` de otro tenant, se rechaza (401): la URL de un
+        tenant no sirve para inyectar eventos ajenos."""
+
+        if not self.verificar_firma(cuerpo_crudo, firma, secreto):
             raise FirmaWebhookInvalidaError(
                 "La firma X-Hub-Signature-256 no coincide con el app secret."
             )
@@ -121,7 +203,9 @@ class RecepcionWhatsappService:
         for entrada in payload.get("entry", []) or []:
             for cambio in (entrada or {}).get("changes", []) or []:
                 procesados += await self._procesar_cambio(
-                    (cambio or {}).get("value", {}) or {}, crm_service
+                    (cambio or {}).get("value", {}) or {},
+                    crm_service,
+                    tenant_id_esperado,
                 )
         await self.session.commit()
         if procesados:
@@ -131,7 +215,10 @@ class RecepcionWhatsappService:
         return procesados
 
     async def _procesar_cambio(
-        self, valor: dict[str, Any], crm_service: CrmService
+        self,
+        valor: dict[str, Any],
+        crm_service: CrmService,
+        tenant_id_esperado: int | None = None,
     ) -> int:
         """Un `change` de Meta: los mensajes entrantes viven en
         `value.messages`. Sin mensajes (p. ej. solo `statuses`) no hay
@@ -157,6 +244,10 @@ class RecepcionWhatsappService:
                 phone_number_id,
             )
             return 0
+        if tenant_id_esperado is not None and conexion.tenant_id != tenant_id_esperado:
+            raise TenantWebhookNoCoincideError(
+                "El phone_number_id del evento no pertenece al tenant del " "webhook."
+            )
 
         procesados = 0
         with set_current_tenant(conexion.tenant_id):

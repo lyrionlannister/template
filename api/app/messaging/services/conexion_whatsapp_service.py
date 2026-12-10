@@ -19,6 +19,7 @@ from app.auth.schemas.sesion_schema import SesionUsuario
 from app.auth.services.auth_service import AuthService
 from app.core.security import credenciales_cipher
 from app.messaging.clients.meta_client import MetaClient
+from app.messaging.enums.messaging_enums import OrigenAppConexion
 from app.messaging.exceptions import (
     ConexionWhatsappNoEncontradaError,
     NumeroYaConectadoError,
@@ -88,6 +89,56 @@ class ConexionWhatsappService:
             phone_number_id=phone_number_id,
             numero_telefono=numero_telefono,
             token_acceso_cifrado=credenciales_cipher.cifrar(token_acceso),
+        )
+        conexion = await self.conexion_repository.add(conexion)
+        await self.session.commit()
+        return conexion
+
+    async def conectar_con_app_propia(
+        self,
+        sesion: SesionUsuario,
+        phone_number_id: str,
+        waba_id: str,
+        numero_telefono: str,
+        token_acceso: str,
+        app_id_propia: str,
+        app_secret: str,
+        verify_token: str,
+    ) -> ConexionWhatsapp:
+        """Conexión manual con la app de Meta DEL TENANT (no la de Pulso).
+
+        El tenant ya tiene su número y su app en developers.facebook.com y
+        entrega las credenciales a mano: el token de acceso de su número y
+        el app secret + verify token de SU app. Todo se guarda cifrado en
+        reposo. No hay intercambio OAuth aquí (no hay `code`): el token
+        llega directo. El tenant registra en SU app la URL dinámica
+        `/webhooks/whatsapp/{public_id del tenant}`.
+
+        Los secretos nunca se registran en logs ni se devuelven en la API.
+        """
+
+        existente = await self.conexion_repository.obtener_por_phone_number_id(
+            phone_number_id
+        )
+        if existente is not None:
+            raise NumeroYaConectadoError(
+                "Este número ya está conectado a otra organización."
+            )
+
+        plan = await self._obtener_plan_del_tenant(sesion.tenant_id)
+        conteo_actual = await self.conexion_repository.contar_total()
+        await self.plan_service.verificar_limite_numeros_whatsapp(plan, conteo_actual)
+
+        conexion = ConexionWhatsapp(
+            tenant_id=sesion.tenant_id,
+            waba_id=waba_id,
+            phone_number_id=phone_number_id,
+            numero_telefono=numero_telefono,
+            token_acceso_cifrado=credenciales_cipher.cifrar(token_acceso),
+            origen_app=OrigenAppConexion.propia,
+            app_id_propia=app_id_propia,
+            app_secret_cifrado=credenciales_cipher.cifrar(app_secret),
+            verify_token_cifrado=credenciales_cipher.cifrar(verify_token),
         )
         conexion = await self.conexion_repository.add(conexion)
         await self.session.commit()

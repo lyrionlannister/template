@@ -17,6 +17,7 @@ from app.messaging.exceptions import (
     VariableFaltanteParaEnvioError,
 )
 from app.messaging.schemas.messaging_schema import (
+    ConectarAppPropiaRequest,
     ConectarWhatsappRequest,
     ConexionWhatsappRespuesta,
     EnviarPlantillaRequest,
@@ -50,6 +51,38 @@ async def conectar_whatsapp(
         raise HTTPException(
             status.HTTP_502_BAD_GATEWAY, "Meta rechazó el intercambio de autorización."
         ) from error
+    return ConexionWhatsappRespuesta.model_validate(conexion)
+
+
+@router.post(
+    "/whatsapp/conectar-app-propia",
+    response_model=ConexionWhatsappRespuesta,
+    status_code=status.HTTP_201_CREATED,
+)
+async def conectar_whatsapp_app_propia(
+    body: ConectarAppPropiaRequest,
+    sesion: SesionActual,
+    service: ConexionWhatsappServiceDep,
+) -> ConexionWhatsappRespuesta:
+    """Conexión manual con la app de Meta del tenant. El tenant registra
+    en SU app la URL dinámica `/webhooks/whatsapp/{public_id del tenant}`.
+    """
+
+    try:
+        conexion = await service.conectar_con_app_propia(
+            sesion,
+            body.phone_number_id,
+            body.waba_id,
+            body.numero_telefono,
+            body.token_acceso,
+            body.app_id_propia,
+            body.app_secret,
+            body.verify_token,
+        )
+    except NumeroYaConectadoError as error:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(error)) from error
+    except LimiteDePlanError as error:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(error)) from error
     return ConexionWhatsappRespuesta.model_validate(conexion)
 
 

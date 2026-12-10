@@ -90,11 +90,14 @@ EnvioMensajeServiceDep = Annotated[
 def get_recepcion_whatsapp_service(
     session: Annotated[AsyncSession, Depends(get_db_session)],
     contacts_service: Annotated[ContactsService, Depends(get_contacts_service)],
+    auth_service: Annotated[AuthService, Depends(get_auth_service)],
 ) -> RecepcionWhatsappService:
     # Sin `CrmService` en el constructor (ver `recepcion_whatsapp_service`):
     # el controlador lo inyecta como parámetro de `procesar_webhook`.
+    # `AuthService` sí va en el constructor: la ruta dinámica del webhook
+    # resuelve el tenant por su `public_id` sin sesión.
     return RecepcionWhatsappService(
-        session, ConexionWhatsappRepository(session), contacts_service
+        session, ConexionWhatsappRepository(session), contacts_service, auth_service
     )
 
 

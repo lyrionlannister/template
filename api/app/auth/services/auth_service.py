@@ -305,6 +305,13 @@ class AuthService:
         `.importlinter`, mismo sentido que `auth -> app_platform.services`)."""
         return await self.tenant_repository.get_by_id(tenant_id)
 
+    async def obtener_tenant_por_public_id(self, public_id: UUID) -> Tenant | None:
+        """Tenant por su `public_id` (el que sale a la API y a las URLs).
+        Lo usa el webhook dinámico de WhatsApp, que no tiene sesión y no
+        puede resolver el tenant por contexto."""
+
+        return await self.tenant_repository.obtener_por_public_id(public_id)
+
     async def marcar_onboarding_pagado(self, tenant_id: int) -> None:
         tenant = await self.tenant_repository.get_by_id(tenant_id)
         if tenant is None:
