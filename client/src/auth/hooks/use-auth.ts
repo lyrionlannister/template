@@ -2,7 +2,7 @@ import { useCallback } from "react";
 import { useApiClient } from "../../shared/hooks/use-api-client";
 import type { CanalOtp } from "../types/canal-otp";
 import type { Plan } from "../types/plan";
-import type { Usuario } from "../types/usuario";
+import type { Usuario, UsuarioAsignable } from "../types/usuario";
 
 export const useAuth = () => {
   const { apiClient } = useApiClient();
@@ -63,6 +63,11 @@ export const useAuth = () => {
     [apiClient],
   );
 
+  const listarUsuarios = useCallback(
+    () => apiClient<UsuarioAsignable[]>("/auth/usuarios"),
+    [apiClient],
+  );
+
   return {
     registrar,
     login,
@@ -75,5 +80,6 @@ export const useAuth = () => {
     obtenerSesionActual,
     obtenerMiPlan,
     invitarUsuario,
+    listarUsuarios,
   };
 };

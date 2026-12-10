@@ -30,6 +30,7 @@ from app.auth.schemas.auth_schemas import (
     OtpVerificarRequest,
     RegistroRequest,
     RestablecerPasswordRequest,
+    UsuarioAsignableRespuesta,
     UsuarioRespuesta,
 )
 from app.auth.services.auth_service import AuthResultado
@@ -211,6 +212,25 @@ async def mi_plan(sesion: SesionActual, service: AuthServiceDep) -> PlanRespuest
     except LimiteDePlanError as error:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(error)) from error
     return PlanRespuesta.model_validate(plan)
+
+
+@router.get("/usuarios", response_model=list[UsuarioAsignableRespuesta])
+async def listar_usuarios(
+    sesion: SesionActual, service: AuthServiceDep
+) -> list[UsuarioAsignableRespuesta]:
+    """Usuarios activos de la organización, para asignar conversaciones
+    y oportunidades. Cualquier usuario autenticado del tenant puede
+    verlos: el dato ya es visible en cada conversación asignada."""
+
+    usuarios = await service.listar_usuarios_tenant()
+    return [
+        UsuarioAsignableRespuesta(
+            public_id=usuario.public_id,
+            email=usuario.email,
+            rol=usuario.rol,
+        )
+        for usuario in usuarios
+    ]
 
 
 @router.post(

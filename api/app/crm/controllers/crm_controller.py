@@ -1,5 +1,13 @@
 """Lectura y escritura del CRM: bandeja de entrada, embudos y oportunidades.
 
+Cada endpoint exige su permiso del catálogo de auth (el service lo
+chequea con la sesión; sin él la API responde 403): lectura de
+bandeja, notas e historial con `inbox.ver`; responder, asignar,
+cambiar estado, marcar leído y escribir notas con `inbox.responder`;
+lectura de embudos y oportunidades con `pipeline.ver`; crear/editar
+embudos, etapas y oportunidades con `pipeline.editar`; mover
+oportunidades entre etapas con `oportunidad.mover`.
+
 Lectura: listar conversaciones (con paginación y filtro por estado/
 asignado), detalle de una conversación con sus mensajes, embudos con
 sus etapas, y oportunidades de un embudo con totales por etapa (con
@@ -97,7 +105,9 @@ async def listar_conversaciones(
     pagina: int = Query(default=1, ge=1),
     por_pagina: int = Query(default=20, ge=1, le=200),
 ) -> ConversacionesPaginadasRespuesta:
-    return await service.listar_conversaciones(pagina, por_pagina, estado, asignado)
+    return await service.listar_conversaciones(
+        sesion, pagina, por_pagina, estado, asignado
+    )
 
 
 @router.get(
@@ -113,7 +123,7 @@ async def obtener_conversacion(
 ) -> ConversacionDetalleRespuesta:
     try:
         return await service.obtener_conversacion(
-            conversacion_public_id, pagina, por_pagina
+            sesion, conversacion_public_id, pagina, por_pagina
         )
     except ConversacionNoEncontradaError as error:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(error)) from error
@@ -127,7 +137,7 @@ async def listar_embudos(
     sesion: SesionActual,
     service: CrmServiceDep,
 ) -> list[EmbudoRespuesta]:
-    return await service.listar_embudos()
+    return await service.listar_embudos(sesion)
 
 
 @router.post(
@@ -140,7 +150,7 @@ async def crear_embudo(
     sesion: SesionActual,
     service: CrmServiceDep,
 ) -> EmbudoRespuesta:
-    return await service.crear_embudo(body)
+    return await service.crear_embudo(sesion, body)
 
 
 @router.post(
@@ -155,7 +165,7 @@ async def crear_etapa_embudo(
     service: CrmServiceDep,
 ) -> EtapaEmbudoRespuesta:
     try:
-        return await service.crear_etapa(embudo_public_id, body)
+        return await service.crear_etapa(sesion, embudo_public_id, body)
     except EmbudoNoEncontradoError as error:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(error)) from error
 
@@ -171,7 +181,7 @@ async def reordenar_etapas_embudo(
     service: CrmServiceDep,
 ) -> list[EtapaEmbudoRespuesta]:
     try:
-        return await service.reordenar_etapas(embudo_public_id, body)
+        return await service.reordenar_etapas(sesion, embudo_public_id, body)
     except EmbudoNoEncontradoError as error:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(error)) from error
     except EtapasNoCoincidenError as error:
@@ -191,7 +201,7 @@ async def actualizar_etapa_embudo(
     service: CrmServiceDep,
 ) -> EtapaEmbudoRespuesta:
     try:
-        return await service.actualizar_etapa(etapa_public_id, body)
+        return await service.actualizar_etapa(sesion, etapa_public_id, body)
     except EtapaEmbudoNoEncontradaError as error:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(error)) from error
 
@@ -206,7 +216,7 @@ async def eliminar_etapa_embudo(
     service: CrmServiceDep,
 ) -> Response:
     try:
-        await service.eliminar_etapa(etapa_public_id)
+        await service.eliminar_etapa(sesion, etapa_public_id)
     except EtapaEmbudoNoEncontradaError as error:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(error)) from error
     except EliminarEtapaNoPermitidaError as error:
@@ -251,6 +261,7 @@ async def listar_oportunidades(
 ) -> OportunidadesPaginadasRespuesta:
     try:
         return await service.listar_oportunidades(
+            sesion,
             embudo_public_id,
             pagina,
             por_pagina,
@@ -278,7 +289,7 @@ async def obtener_oportunidad(
     service: CrmServiceDep,
 ) -> OportunidadRespuesta:
     try:
-        return await service.obtener_oportunidad(oportunidad_public_id)
+        return await service.obtener_oportunidad(sesion, oportunidad_public_id)
     except OportunidadNoEncontradaError as error:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(error)) from error
 
@@ -294,7 +305,7 @@ async def crear_oportunidad(
     service: CrmServiceDep,
 ) -> OportunidadRespuesta:
     try:
-        return await service.crear_oportunidad(body)
+        return await service.crear_oportunidad(sesion, body)
     except (
         ContactoNoEncontradoError,
         EmbudoNoEncontradoError,
@@ -315,7 +326,7 @@ async def actualizar_oportunidad(
     service: CrmServiceDep,
 ) -> OportunidadRespuesta:
     try:
-        return await service.actualizar_oportunidad(oportunidad_public_id, body)
+        return await service.actualizar_oportunidad(sesion, oportunidad_public_id, body)
     except (
         OportunidadNoEncontradaError,
         EtapaEmbudoNoEncontradaError,
@@ -337,7 +348,7 @@ async def listar_notas_contacto(
 ) -> NotasContactoPaginadasRespuesta:
     try:
         return await service.listar_notas_contacto(
-            contacto_public_id, pagina, por_pagina
+            sesion, contacto_public_id, pagina, por_pagina
         )
     except ContactoNoEncontradoError as error:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(error)) from error
@@ -356,7 +367,7 @@ async def obtener_historial_contacto(
 ) -> HistorialContactoPaginadoRespuesta:
     try:
         return await service.obtener_historial_contacto(
-            contacto_public_id, pagina, por_pagina
+            sesion, contacto_public_id, pagina, por_pagina
         )
     except ContactoNoEncontradoError as error:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(error)) from error
@@ -375,7 +386,7 @@ async def crear_nota_contacto(
 ) -> NotaContactoRespuesta:
     try:
         return await service.crear_nota_contacto(
-            contacto_public_id, body.cuerpo, sesion.usuario_id
+            sesion, contacto_public_id, body.cuerpo, sesion.usuario_id
         )
     except ContactoNoEncontradoError as error:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(error)) from error
@@ -394,7 +405,7 @@ async def actualizar_nota_contacto(
 ) -> NotaContactoRespuesta:
     try:
         return await service.actualizar_nota_contacto(
-            contacto_public_id, nota_public_id, body.cuerpo
+            sesion, contacto_public_id, nota_public_id, body.cuerpo
         )
     except (
         ContactoNoEncontradoError,
@@ -414,7 +425,7 @@ async def eliminar_nota_contacto(
     service: CrmServiceDep,
 ) -> Response:
     try:
-        await service.eliminar_nota_contacto(contacto_public_id, nota_public_id)
+        await service.eliminar_nota_contacto(sesion, contacto_public_id, nota_public_id)
     except (
         ContactoNoEncontradoError,
         NotaContactoNoEncontradaError,
@@ -433,7 +444,9 @@ async def obtener_conversacion_de_contacto(
     service: CrmServiceDep,
 ) -> ConversacionRespuesta:
     try:
-        return await service.obtener_conversacion_de_contacto(contacto_public_id)
+        return await service.obtener_conversacion_de_contacto(
+            sesion, contacto_public_id
+        )
     except (
         ContactoNoEncontradoError,
         ConversacionNoEncontradaError,
@@ -454,7 +467,7 @@ async def responder_conversacion(
 ) -> MensajeRespuesta:
     try:
         return await service.responder(
-            conversacion_public_id, body.cuerpo, body.plantilla_public_id
+            sesion, conversacion_public_id, body.cuerpo, body.plantilla_public_id
         )
     except ConversacionNoEncontradaError as error:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(error)) from error
@@ -498,7 +511,7 @@ async def asignar_conversacion(
 ) -> ConversacionRespuesta:
     try:
         return await service.asignar(
-            conversacion_public_id, body.asignado_usuario_public_id
+            sesion, conversacion_public_id, body.asignado_usuario_public_id
         )
     except ConversacionNoEncontradaError as error:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(error)) from error
@@ -517,7 +530,7 @@ async def cambiar_estado_conversacion(
     service: CrmServiceDep,
 ) -> ConversacionRespuesta:
     try:
-        return await service.cambiar_estado(conversacion_public_id, body.estado)
+        return await service.cambiar_estado(sesion, conversacion_public_id, body.estado)
     except ConversacionNoEncontradaError as error:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(error)) from error
 
@@ -532,7 +545,7 @@ async def marcar_conversacion_leida(
     service: CrmServiceDep,
 ) -> ConversacionRespuesta:
     try:
-        return await service.marcar_leido(conversacion_public_id)
+        return await service.marcar_leido(sesion, conversacion_public_id)
     except ConversacionNoEncontradaError as error:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(error)) from error
 
@@ -548,7 +561,9 @@ async def mover_oportunidad_etapa(
     service: CrmServiceDep,
 ) -> OportunidadRespuesta:
     try:
-        return await service.mover_etapa(oportunidad_public_id, body.etapa_public_id)
+        return await service.mover_etapa(
+            sesion, oportunidad_public_id, body.etapa_public_id
+        )
     except (
         OportunidadNoEncontradaError,
         EtapaEmbudoNoEncontradaError,

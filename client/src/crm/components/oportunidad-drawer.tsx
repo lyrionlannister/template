@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FC } from "react";
 import { Link } from "react-router";
-import { History, Phone, StickyNote, UserMinus, UserPlus, X } from "lucide-react";
+import { History, Phone, StickyNote, X } from "lucide-react";
 import { ApiError } from "../../shared/types/api-error";
 import { formatFecha } from "../../shared/utils/format-fecha";
 import { cn } from "../../shared/utils/cn";
@@ -14,9 +14,9 @@ import { Select } from "../../ui/components/select";
 import { Spinner } from "../../ui/components/spinner";
 import { Textarea } from "../../ui/components/textarea";
 import { useCrm } from "../hooks/use-crm";
+import { AsignarUsuario } from "./asignar-usuario";
 import type { Embudo, NotaContacto, Oportunidad } from "../types/crm";
 import {
-  etiquetaAsignado,
   formatFechaHora,
   formatMoneda,
   inicialesDeNombre,
@@ -173,8 +173,6 @@ export const OportunidadDrawer: FC<OportunidadDrawerProps> = ({
   const contacto = detalle.contacto;
   const nombreMostrar = nombreContacto(contacto);
   const negocio = nombreNegocio(contacto);
-  const asignadaAMi =
-    !!usuarioPublicId && !!detalle.asignadoUsuarioPublicId && detalle.asignadoUsuarioPublicId === usuarioPublicId;
 
   const guardar = async () => {
     setGuardando(true);
@@ -377,29 +375,14 @@ export const OportunidadDrawer: FC<OportunidadDrawerProps> = ({
                 />
               </Field>
 
-              <div className="mb-4.5">
-                <p className="block text-[13.5px] font-semibold mb-1.75">Asignado</p>
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="text-sm text-ink-2">{etiquetaAsignado(detalle.asignadoUsuarioPublicId, usuarioPublicId)}</span>
-                  {asignadaAMi ? (
-                    <Button type="button" variant="secondary" size="sm" onClick={() => void asignar(null)}>
-                      <UserMinus className="size-4" aria-hidden />
-                      Quitar asignación
-                    </Button>
-                  ) : (
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      size="sm"
-                      disabled={!usuarioPublicId}
-                      onClick={() => usuarioPublicId && void asignar(usuarioPublicId)}
-                    >
-                      <UserPlus className="size-4" aria-hidden />
-                      Asignarme
-                    </Button>
-                  )}
-                </div>
-              </div>
+              <Field label="Asignado a" htmlFor="asignar-usuario">
+                <AsignarUsuario
+                  asignadoUsuarioPublicId={detalle.asignadoUsuarioPublicId}
+                  usuarioPublicId={usuarioPublicId}
+                  onAsignar={(asignadoUsuarioPublicId) => void asignar(asignadoUsuarioPublicId)}
+                  disabled={guardando}
+                />
+              </Field>
 
               <div className="flex gap-2.5 flex-wrap">
                 <Button type="button" onClick={() => void guardar()} loading={guardando}>

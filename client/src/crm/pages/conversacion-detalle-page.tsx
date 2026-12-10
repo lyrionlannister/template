@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FC } from "react";
 import { Link, useNavigate, useParams } from "react-router";
-import { ArrowLeft, CheckCheck, History, UserMinus, UserPlus } from "lucide-react";
+import { ArrowLeft, CheckCheck, History } from "lucide-react";
 import { useAuth } from "../../auth/hooks/use-auth";
 import type { Plan } from "../../auth/types/plan";
 import type { Usuario } from "../../auth/types/usuario";
@@ -13,6 +13,7 @@ import { Pill } from "../../ui/components/pill";
 import { Spinner } from "../../ui/components/spinner";
 import { MensajeBurbuja } from "../components/mensaje-burbuja";
 import { RespuestaConversacion } from "../components/respuesta-conversacion";
+import { AsignarUsuario } from "../components/asignar-usuario";
 import { useCrm } from "../hooks/use-crm";
 import type { Conversacion, Mensaje } from "../types/crm";
 import { dentroDeVentana } from "../utils/crm-utils";
@@ -164,8 +165,6 @@ export const ConversacionDetallePage: FC = () => {
   };
 
   const telefono = conversacion?.contacto?.telefono ?? "Sin contacto";
-  const asignadaAMi =
-    !!usuario && !!conversacion?.asignadoUsuarioPublicId && conversacion.asignadoUsuarioPublicId === usuario.publicId;
 
   return (
     <AppShell
@@ -209,9 +208,6 @@ export const ConversacionDetallePage: FC = () => {
                   {conversacion.estado === "abierta" ? "Abierta" : "Cerrada"}
                 </Pill>
                 <span className="text-ink-3 text-xs">
-                  {asignadaAMi ? "Asignada a ti" : conversacion.asignadoUsuarioPublicId ? "Asignada" : "Sin asignar"}
-                </span>
-                <span className="text-ink-3 text-xs">
                   {totalMensajes} {totalMensajes === 1 ? "mensaje" : "mensajes"}
                 </span>
                 {conversacion.contacto && (
@@ -225,18 +221,14 @@ export const ConversacionDetallePage: FC = () => {
                 )}
               </div>
             </div>
-            <div className="flex gap-2 flex-wrap">
-              {asignadaAMi ? (
-                <Button type="button" variant="secondary" size="sm" onClick={() => asignar(null)}>
-                  <UserMinus className="size-4" aria-hidden />
-                  Quitar asignación
-                </Button>
-              ) : (
-                <Button type="button" variant="secondary" size="sm" onClick={() => usuario && asignar(usuario.publicId)}>
-                  <UserPlus className="size-4" aria-hidden />
-                  Asignarme
-                </Button>
-              )}
+            <div className="flex gap-2 flex-wrap items-start">
+              <div className="w-full sm:w-64">
+                <AsignarUsuario
+                  asignadoUsuarioPublicId={conversacion.asignadoUsuarioPublicId}
+                  usuarioPublicId={usuario?.publicId ?? null}
+                  onAsignar={(asignadoUsuarioPublicId) => void asignar(asignadoUsuarioPublicId)}
+                />
+              </div>
               <Button type="button" variant="secondary" size="sm" onClick={cambiarEstado}>
                 {conversacion.estado === "abierta" ? "Cerrar" : "Reabrir"}
               </Button>

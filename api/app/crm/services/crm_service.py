@@ -15,12 +15,16 @@ importa sus clientes ni toca sus tablas. La ventana de 24 h de WhatsApp
 se mide desde el último mensaje ENTRANTE (solo el contacto abre la
 ventana; una respuesta propia no la extiende).
 
-Los permisos nuevos del dimensionamiento (`inbox.ver`,
-`pipeline.ver`) aún no existen en el catálogo de auth (hoy solo hay
-roles administrador/miembro): la lectura y la escritura quedan abiertas
-a cualquier usuario autenticado del tenant, con el filtro de tenant de
-`TenantScopedRepository`. Cuando el catálogo tenga esos permisos, se
-chequean aquí, como `ContactsService` chequea el rol administrador.
+Los permisos del CRM (`inbox.ver`, `inbox.responder`, `pipeline.ver`,
+`pipeline.editar`, `oportunidad.mover`) viven en el catálogo de auth
+(`app.auth.enums.auth_enums.Permiso`) y se exigen aquí, al inicio de
+cada método, como `ContactsService` chequea el rol administrador: el
+administrador tiene todos; el miembro tiene todos salvo
+`pipeline.editar` (crear/editar embudos, etapas y oportunidades es
+solo de admins; el resto solo mueve oportunidades). Sin el permiso, el
+service levanta `PermisoInsuficienteError` y la API responde 403.
+`registrar_mensaje_entrante` no lleva sesión: lo llama el webhook,
+sin usuario, así que no exige permiso.
 
 `registrar_mensaje_entrante` no hace commit: el webhook commitea el
 lote completo. Los métodos de escritura (`responder`, `asignar`,
@@ -47,6 +51,9 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth.enums.auth_enums import Permiso, tiene_permiso
+from app.auth.exceptions import PermisoInsuficienteError
+from app.auth.schemas.sesion_schema import SesionUsuario
 from app.auth.services.auth_service import AuthService
 from app.contacts.exceptions import ContactoNoEncontradoError
 from app.contacts.schemas.contacto_schema import ContactoRespuesta
@@ -139,6 +146,16 @@ _ETAPAS_POR_DEFECTO: tuple[tuple[str, bool, bool], ...] = (
 _PAGINA_CONTACTOS_BUSQUEDA = 200
 
 
+def _exigir_permiso(sesion: SesionUsuario, permiso: Permiso) -> None:
+    """403 claro si la sesión no trae el permiso: el rol del usuario no
+    lo incluye (`PERMISOS_POR_ROL`)."""
+    if not tiene_permiso(sesion.rol, permiso):
+        raise PermisoInsuficienteError(
+            f"Tu rol ({sesion.rol.value}) no tiene el permiso {permiso.value} "
+            "para esta acción del CRM."
+        )
+
+
 def _extraer_message_id(resultado: dict) -> str | None:
     """Id del mensaje en el proveedor (`messages[0].id` en Meta). A la
     defensiva: si el proveedor no lo trae, se guarda None en vez de
@@ -185,11 +202,13 @@ class CrmService:
 
     async def listar_conversaciones(
         self,
+        sesion: SesionUsuario,
         pagina: int,
         por_pagina: int,
         estado: EstadoConversacion | None = None,
         asignado: bool | None = None,
     ) -> ConversacionesPaginadasRespuesta:
+        _exigir_permiso(sesion, Permiso.inbox_ver)
         total = await self.conversacion_repository.contar(estado, asignado)
         conversaciones = await self.conversacion_repository.listar(
             por_pagina, (pagina - 1) * por_pagina, estado, asignado
@@ -206,8 +225,9 @@ class CrmService:
         )
 
     async def obtener_conversacion(
-        self, public_id: UUID, pagina: int, por_pagina: int
+        self, sesion: SesionUsuario, public_id: UUID, pagina: int, por_pagina: int
     ) -> ConversacionDetalleRespuesta:
+        _exigir_permiso(sesion, Permiso.inbox_ver)
         conversacion = await self.conversacion_repository.obtener_por_public_id(
             public_id
         )
@@ -293,6 +313,7 @@ class CrmService:
 
     async def responder(
         self,
+        sesion: SesionUsuario,
         conversacion_public_id: UUID,
         cuerpo: str | None,
         plantilla_public_id: UUID | None,
@@ -306,6 +327,7 @@ class CrmService:
         con estado `enviado` y su `meta_message_id`. Responder no cambia
         el estado de la conversación: cerrar o reabrir es explícito.
         Si vienen texto y plantilla a la vez, manda la plantilla."""
+        _exigir_permiso(sesion, Permiso.inbox_responder)
 
         conversacion = await self._obtener_conversacion_o_404(conversacion_public_id)
         contactos = await self._resolver_contactos([conversacion.contacto_id])
@@ -366,11 +388,13 @@ class CrmService:
 
     async def asignar(
         self,
+        sesion: SesionUsuario,
         conversacion_public_id: UUID,
         asignado_usuario_public_id: UUID | None,
     ) -> ConversacionRespuesta:
         """Asignar la conversación a un agente del tenant (`None` la deja
         sin asignar). El usuario debe existir y pertenecer al tenant."""
+        _exigir_permiso(sesion, Permiso.inbox_responder)
 
         conversacion = await self._obtener_conversacion_o_404(conversacion_public_id)
         conversacion.asignado_usuario_id = await self._resolver_asignado(
@@ -382,10 +406,14 @@ class CrmService:
         return self._a_conversacion_respuesta(conversacion, contactos, usuarios)
 
     async def cambiar_estado(
-        self, conversacion_public_id: UUID, estado: EstadoConversacion
+        self,
+        sesion: SesionUsuario,
+        conversacion_public_id: UUID,
+        estado: EstadoConversacion,
     ) -> ConversacionRespuesta:
         """Cerrar o reabrir la conversación. Reabrir no toca `no_leidos`:
         los no leídos se limpian al leer, no al reabrir."""
+        _exigir_permiso(sesion, Permiso.inbox_responder)
 
         conversacion = await self._obtener_conversacion_o_404(conversacion_public_id)
         conversacion.estado = estado
@@ -394,10 +422,13 @@ class CrmService:
         contactos, usuarios = await self._resolver_contexto([conversacion])
         return self._a_conversacion_respuesta(conversacion, contactos, usuarios)
 
-    async def marcar_leido(self, conversacion_public_id: UUID) -> ConversacionRespuesta:
+    async def marcar_leido(
+        self, sesion: SesionUsuario, conversacion_public_id: UUID
+    ) -> ConversacionRespuesta:
         """Marcar la conversación como leída: `no_leidos` a 0. El GET de
         detalle no tiene este efecto (una lectura no marca): el frontend
         llama aquí cuando el agente abre el hilo."""
+        _exigir_permiso(sesion, Permiso.inbox_responder)
 
         conversacion = await self._obtener_conversacion_o_404(conversacion_public_id)
         conversacion.no_leidos = 0
@@ -451,7 +482,8 @@ class CrmService:
             creado_en=mensaje.creado_en,
         )
 
-    async def listar_embudos(self) -> list[EmbudoRespuesta]:
+    async def listar_embudos(self, sesion: SesionUsuario) -> list[EmbudoRespuesta]:
+        _exigir_permiso(sesion, Permiso.pipeline_ver)
         embudos = await self.embudo_repository.listar()
         etapas = await self.etapa_embudo_repository.listar_por_embudos(
             [embudo.id for embudo in embudos]
@@ -475,6 +507,7 @@ class CrmService:
 
     async def listar_oportunidades(
         self,
+        sesion: SesionUsuario,
         embudo_public_id: UUID,
         pagina: int,
         por_pagina: int,
@@ -489,6 +522,7 @@ class CrmService:
         (resuelto vía `ContactsService`). El conteo y los totales por
         etapa usan el mismo filtro que el listado, para que columnas y
         tarjetas coincidan."""
+        _exigir_permiso(sesion, Permiso.pipeline_ver)
 
         embudo = await self._obtener_embudo_o_404(embudo_public_id)
         filtros = FiltrosOportunidad(
@@ -540,17 +574,19 @@ class CrmService:
         )
 
     async def obtener_oportunidad(
-        self, oportunidad_public_id: UUID
+        self, sesion: SesionUsuario, oportunidad_public_id: UUID
     ) -> OportunidadRespuesta:
+        _exigir_permiso(sesion, Permiso.pipeline_ver)
         oportunidad = await self._obtener_oportunidad_o_404(oportunidad_public_id)
         return await self._a_oportunidad_respuesta_de(oportunidad)
 
     async def crear_oportunidad(
-        self, datos: CrearOportunidadRequest
+        self, sesion: SesionUsuario, datos: CrearOportunidadRequest
     ) -> OportunidadRespuesta:
         """Crear una oportunidad. Sin etapa cae en la primera del embudo
         por posición; sin nombre usa el teléfono del contacto; el
         `estado` se deriva de la etapa destino."""
+        _exigir_permiso(sesion, Permiso.pipeline_editar)
 
         contacto = await self.contacts_service.obtener_contacto(
             datos.contacto_public_id
@@ -592,7 +628,10 @@ class CrmService:
         return await self._a_oportunidad_respuesta_de(oportunidad)
 
     async def actualizar_oportunidad(
-        self, oportunidad_public_id: UUID, datos: ActualizarOportunidadRequest
+        self,
+        sesion: SesionUsuario,
+        oportunidad_public_id: UUID,
+        datos: ActualizarOportunidadRequest,
     ) -> OportunidadRespuesta:
         """Actualizar una oportunidad. Solo se tocan los campos que trae
         la petición (`model_fields_set`): los nulos explícitos de
@@ -600,6 +639,7 @@ class CrmService:
         `asignado_usuario_public_id` limpian el valor. Con
         `etapa_public_id` cambia también de embudo y su `estado` se
         deriva de la etapa, igual que al moverla."""
+        _exigir_permiso(sesion, Permiso.pipeline_editar)
 
         oportunidad = await self._obtener_oportunidad_o_404(oportunidad_public_id)
         campos = datos.model_fields_set
@@ -632,10 +672,13 @@ class CrmService:
         await self.session.commit()
         return await self._a_oportunidad_respuesta_de(oportunidad)
 
-    async def crear_embudo(self, datos: CrearEmbudoRequest) -> EmbudoRespuesta:
+    async def crear_embudo(
+        self, sesion: SesionUsuario, datos: CrearEmbudoRequest
+    ) -> EmbudoRespuesta:
         """Crear un embudo con sus 6 etapas por defecto. Si es el primer
         embudo del tenant queda predeterminado aunque no se pida; si se
         pide predeterminado, se lo quita a los demás."""
+        _exigir_permiso(sesion, Permiso.pipeline_editar)
 
         tenant_id = get_current_tenant_id()
         es_predeterminado = datos.es_predeterminado
@@ -676,11 +719,15 @@ class CrmService:
         )
 
     async def crear_etapa(
-        self, embudo_public_id: UUID, datos: CrearEtapaEmbudoRequest
+        self,
+        sesion: SesionUsuario,
+        embudo_public_id: UUID,
+        datos: CrearEtapaEmbudoRequest,
     ) -> EtapaEmbudoRespuesta:
         """Crear una etapa al final del embudo. Si se marca ganada (o
         perdida), se lo quita a las demás etapas del embudo: solo hay una
         de cada."""
+        _exigir_permiso(sesion, Permiso.pipeline_editar)
 
         embudo = await self._obtener_embudo_o_404(embudo_public_id)
         if datos.es_ganada:
@@ -705,12 +752,16 @@ class CrmService:
         return self._a_etapa_respuesta(etapa)
 
     async def actualizar_etapa(
-        self, etapa_public_id: UUID, datos: ActualizarEtapaEmbudoRequest
+        self,
+        sesion: SesionUsuario,
+        etapa_public_id: UUID,
+        datos: ActualizarEtapaEmbudoRequest,
     ) -> EtapaEmbudoRespuesta:
         """Actualizar una etapa. Solo se tocan los campos que trae la
         petición; un `color` nulo explícito lo limpia. Marcar ganada (o
         perdida) se lo quita a las demás etapas del embudo y desmarca la
         terminal contraria de esta misma etapa."""
+        _exigir_permiso(sesion, Permiso.pipeline_editar)
 
         etapa = await self._obtener_etapa_o_404(etapa_public_id)
         campos = datos.model_fields_set
@@ -733,12 +784,16 @@ class CrmService:
         return self._a_etapa_respuesta(etapa)
 
     async def reordenar_etapas(
-        self, embudo_public_id: UUID, datos: ReordenarEtapasRequest
+        self,
+        sesion: SesionUsuario,
+        embudo_public_id: UUID,
+        datos: ReordenarEtapasRequest,
     ) -> list[EtapaEmbudoRespuesta]:
         """Reordenar las etapas de un embudo. La lista debe coincidir
         exactamente con sus etapas. Dos pasadas para no violar la unique
         `(embudo_id, posicion)` a mitad del reorden: primero todas a un
         desplazamiento temporal y luego al orden final."""
+        _exigir_permiso(sesion, Permiso.pipeline_editar)
 
         embudo = await self._obtener_embudo_o_404(embudo_public_id)
         etapas = await self.etapa_embudo_repository.listar_por_embudo(embudo.id)
@@ -764,9 +819,12 @@ class CrmService:
             for public_id in datos.etapa_public_ids
         ]
 
-    async def eliminar_etapa(self, etapa_public_id: UUID) -> None:
+    async def eliminar_etapa(
+        self, sesion: SesionUsuario, etapa_public_id: UUID
+    ) -> None:
         """Eliminar una etapa vacía. Con oportunidades, o siendo la última
         del embudo, no se puede eliminar (409)."""
+        _exigir_permiso(sesion, Permiso.pipeline_editar)
 
         etapa = await self._obtener_etapa_o_404(etapa_public_id)
         if await self.oportunidad_repository.contar_por_etapa(etapa.id) > 0:
@@ -783,8 +841,13 @@ class CrmService:
         await self.session.commit()
 
     async def listar_notas_contacto(
-        self, contacto_public_id: UUID, pagina: int, por_pagina: int
+        self,
+        sesion: SesionUsuario,
+        contacto_public_id: UUID,
+        pagina: int,
+        por_pagina: int,
     ) -> NotasContactoPaginadasRespuesta:
+        _exigir_permiso(sesion, Permiso.inbox_ver)
         contacto = await self.contacts_service.obtener_contacto(contacto_public_id)
         total = await self.nota_contacto_repository.contar_por_contacto(contacto.id)
         notas = await self.nota_contacto_repository.listar_por_contacto(
@@ -814,10 +877,15 @@ class CrmService:
         )
 
     async def crear_nota_contacto(
-        self, contacto_public_id: UUID, cuerpo: str, autor_usuario_id: int
+        self,
+        sesion: SesionUsuario,
+        contacto_public_id: UUID,
+        cuerpo: str,
+        autor_usuario_id: int,
     ) -> NotaContactoRespuesta:
         """Nota libre sobre un contacto, con el usuario de la sesión como
         autor."""
+        _exigir_permiso(sesion, Permiso.inbox_responder)
 
         contacto = await self.contacts_service.obtener_contacto(contacto_public_id)
         nota = await self.nota_contacto_repository.add(
@@ -839,11 +907,16 @@ class CrmService:
         )
 
     async def actualizar_nota_contacto(
-        self, contacto_public_id: UUID, nota_public_id: UUID, cuerpo: str
+        self,
+        sesion: SesionUsuario,
+        contacto_public_id: UUID,
+        nota_public_id: UUID,
+        cuerpo: str,
     ) -> NotaContactoRespuesta:
         """Actualizar el cuerpo de una nota. La nota debe ser del
         contacto: una nota de otro contacto (o de otro tenant) es 404.
         El autor no cambia: sigue siendo quien la escribió."""
+        _exigir_permiso(sesion, Permiso.inbox_responder)
 
         contacto = await self.contacts_service.obtener_contacto(contacto_public_id)
         nota = await self._obtener_nota_o_404(contacto.id, nota_public_id)
@@ -864,10 +937,11 @@ class CrmService:
         )
 
     async def eliminar_nota_contacto(
-        self, contacto_public_id: UUID, nota_public_id: UUID
+        self, sesion: SesionUsuario, contacto_public_id: UUID, nota_public_id: UUID
     ) -> None:
         """Eliminar una nota. La nota debe ser del contacto: una nota de
         otro contacto (o de otro tenant) es 404."""
+        _exigir_permiso(sesion, Permiso.inbox_responder)
 
         contacto = await self.contacts_service.obtener_contacto(contacto_public_id)
         nota = await self._obtener_nota_o_404(contacto.id, nota_public_id)
@@ -875,12 +949,17 @@ class CrmService:
         await self.session.commit()
 
     async def obtener_historial_contacto(
-        self, contacto_public_id: UUID, pagina: int, por_pagina: int
+        self,
+        sesion: SesionUsuario,
+        contacto_public_id: UUID,
+        pagina: int,
+        por_pagina: int,
     ) -> HistorialContactoPaginadoRespuesta:
         """Línea de tiempo 360° del contacto, la más reciente primero:
         mensajes de todas sus conversaciones, notas y oportunidades
         (estas últimas como eventos derivados por creación/actualización,
         sin tabla de movimientos). 404 si el contacto no es del tenant."""
+        _exigir_permiso(sesion, Permiso.inbox_ver)
 
         contacto = await self.contacts_service.obtener_contacto(contacto_public_id)
         total = await self.historial_contacto_repository.contar_por_contacto(
@@ -952,10 +1031,11 @@ class CrmService:
         return nota
 
     async def obtener_conversacion_de_contacto(
-        self, contacto_public_id: UUID
+        self, sesion: SesionUsuario, contacto_public_id: UUID
     ) -> ConversacionRespuesta:
         """La conversación más reciente de un contacto, cualquier canal.
         404 si el contacto no tiene conversaciones."""
+        _exigir_permiso(sesion, Permiso.inbox_ver)
 
         contacto = await self.contacts_service.obtener_contacto(contacto_public_id)
         conversacion = (
@@ -971,13 +1051,14 @@ class CrmService:
         return self._a_conversacion_respuesta(conversacion, contactos, usuarios)
 
     async def mover_etapa(
-        self, oportunidad_public_id: UUID, etapa_public_id: UUID
+        self, sesion: SesionUsuario, oportunidad_public_id: UUID, etapa_public_id: UUID
     ) -> OportunidadRespuesta:
         """Mover la oportunidad a otra etapa, del mismo embudo o de otro
         embudo del tenant. Al cambiar de embudo se actualizan `etapa_id`
         y `embudo_id` (al embudo de la etapa destino); el `estado` se
         deriva de la etapa destino (ganada/perdida si es terminal,
         abierta si no)."""
+        _exigir_permiso(sesion, Permiso.oportunidad_mover)
 
         oportunidad = await self._obtener_oportunidad_o_404(oportunidad_public_id)
         etapa = await self._obtener_etapa_o_404(etapa_public_id)

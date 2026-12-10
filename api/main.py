@@ -3,8 +3,9 @@
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from app.app_platform.controllers.costo_canal_controller import (
     router as costo_canal_router,
@@ -20,6 +21,7 @@ from app.audiences.controllers.audiencias_controller import (
     router as audiences_router,
 )
 from app.auth.controllers.auth_controller import router as auth_router
+from app.auth.exceptions import PermisoInsuficienteError
 from app.billing.controllers.fuente_de_pago_controller import (
     router as fuente_de_pago_router,
 )
@@ -61,6 +63,20 @@ async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
 
 
 app = FastAPI(title="Pulso API", lifespan=lifespan)
+
+
+@app.exception_handler(PermisoInsuficienteError)
+async def permiso_insuficiente_handler(
+    _request: Request, error: PermisoInsuficienteError
+) -> JSONResponse:
+    """Un service que exige un permiso y no lo tiene responde 403 claro.
+    Los controladores que ya lo mapean a mano (auth, contacts) siguen
+    con su propio `except`: este handler solo cubre los que no lo
+    atrapan, como el CRM."""
+
+    return JSONResponse(status_code=403, content={"detail": str(error)})
+
+
 app.include_router(costo_canal_router)
 app.include_router(plan_router)
 app.include_router(tipo_cambio_router)

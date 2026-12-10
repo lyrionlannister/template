@@ -71,3 +71,13 @@ class UsuarioRespuesta(BaseSchema):
     mfa_habilitado: bool
     tenant_nombre: str
     es_superadmin: bool
+
+
+class UsuarioAsignableRespuesta(BaseSchema):
+    """Usuario del tenant para asignar conversaciones y oportunidades:
+    solo lo necesario para elegirlo. `Usuario` no tiene nombre, así que
+    el correo es lo que se muestra."""
+
+    public_id: UUID
+    email: str
+    rol: RolUsuario

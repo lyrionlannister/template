@@ -280,6 +280,15 @@ class AuthService:
 
         return await self.usuario_repository.obtener_por_public_id(public_id)
 
+    async def listar_usuarios_tenant(self) -> list[Usuario]:
+        """Usuarios activos de la organización en contexto (filtro de
+        tenant de `TenantScopedRepository`): lo mínimo para asignar
+        conversaciones y oportunidades. Los inactivos no se ofrecen
+        para asignar, aunque su asignación anterior siga guardada."""
+
+        usuarios = await self.usuario_repository.get_all()
+        return [usuario for usuario in usuarios if usuario.activo]
+
     async def _obtener_plan_del_tenant(self, tenant_id: int):
         tenant = await self.tenant_repository.get_by_id(tenant_id)
         if tenant is None or tenant.plan_id is None:
