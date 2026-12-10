@@ -1,4 +1,30 @@
-import type { Mensaje } from "../types/crm";
+import type { ContactoResumen, Mensaje } from "../types/crm";
+
+// Nombre a mostrar del contacto: variable "nombre"/"name" o el teléfono.
+export const nombreContacto = (contacto: ContactoResumen | null): string =>
+  contacto?.variables?.["nombre"] || contacto?.variables?.["name"] || contacto?.telefono || "Sin contacto";
+
+// Nombre de negocio del contacto, si alguna variable lo trae.
+export const nombreNegocio = (contacto: ContactoResumen | null): string | null =>
+  contacto?.variables?.["empresa"] ||
+  contacto?.variables?.["business_name"] ||
+  contacto?.variables?.["negocio"] ||
+  contacto?.variables?.["company"] ||
+  null;
+
+export const inicialesDeNombre = (nombre: string): string => {
+  const partes = nombre.trim().split(/\s+/).filter(Boolean);
+  if (partes.length === 0) return "--";
+  if (partes.length === 1) return partes[0].slice(0, 2).toUpperCase();
+  return (partes[0][0] + partes[partes.length - 1][0]).toUpperCase();
+};
+
+// El asignado solo viene como publicId, sin nombre.
+export const etiquetaAsignado = (asignadoUsuarioPublicId: string | null, usuarioPublicId?: string | null): string => {
+  if (!asignadoUsuarioPublicId) return "Sin asignar";
+  if (usuarioPublicId && asignadoUsuarioPublicId === usuarioPublicId) return "Tú";
+  return "Asignado";
+};
 
 // Ventana de servicio al cliente de WhatsApp: 24 h desde el último
 // mensaje ENTRANTE (solo el contacto abre la ventana; una respuesta

@@ -23,9 +23,16 @@ a cualquier usuario autenticado del tenant, con el filtro de tenant de
 chequean aquí, como `ContactsService` chequea el rol administrador.
 
 `registrar_mensaje_entrante` no hace commit: el webhook commitea el
-lote completo. Los métodos de la bandeja (`responder`, `asignar`,
-`cambiar_estado`, `marcar_leido`) sí commitean: son una sola operación
-por petición.
+lote completo. Los métodos de escritura (`responder`, `asignar`,
+`cambiar_estado`, `marcar_leido`, crear/actualizar oportunidades,
+embudos, etapas y notas) sí commitean: son una sola operación por
+petición.
+
+El tablero de oportunidades (`listar_oportunidades`) filtra por texto
+(nombre o teléfono del contacto), etapa, asignado y usuario asignado,
+y ordena por actualización, valor, creación, nombre o cierre; el
+conteo y los totales por etapa usan el mismo filtro para que columnas
+y tarjetas coincidan.
 """
 
 from datetime import UTC, datetime
@@ -37,17 +44,21 @@ from app.auth.services.auth_service import AuthService
 from app.contacts.exceptions import ContactoNoEncontradoError
 from app.contacts.schemas.contacto_schema import ContactoRespuesta
 from app.contacts.services.contacts_service import ContactsService
+from app.core.database.tenant_context import get_current_tenant_id
 from app.crm.enums.crm_enums import (
     CanalConversacion,
     DireccionMensaje,
     EstadoConversacion,
     EstadoMensaje,
     EstadoOportunidad,
+    OrdenOportunidad,
 )
 from app.crm.exceptions import (
     ConversacionNoEncontradaError,
+    EliminarEtapaNoPermitidaError,
     EmbudoNoEncontradoError,
     EtapaEmbudoNoEncontradaError,
+    EtapasNoCoincidenError,
     FueraDeVentanaError,
     OportunidadNoEncontradaError,
     PlantillaCanalNoCoincideError,
@@ -59,23 +70,35 @@ from app.crm.models.conversacion_model import Conversacion
 from app.crm.models.embudo_model import Embudo
 from app.crm.models.etapa_embudo_model import EtapaEmbudo
 from app.crm.models.mensaje_model import Mensaje
+from app.crm.models.nota_contacto_model import NotaContacto
 from app.crm.models.oportunidad_model import Oportunidad
 from app.crm.repositories.conversacion_repository import ConversacionRepository
 from app.crm.repositories.embudo_repository import EmbudoRepository
 from app.crm.repositories.etapa_embudo_repository import EtapaEmbudoRepository
 from app.crm.repositories.mensaje_repository import MensajeRepository
 from app.crm.repositories.nota_contacto_repository import NotaContactoRepository
-from app.crm.repositories.oportunidad_repository import OportunidadRepository
+from app.crm.repositories.oportunidad_repository import (
+    FiltrosOportunidad,
+    OportunidadRepository,
+)
 from app.crm.schemas.crm_schema import (
+    ActualizarEtapaEmbudoRequest,
+    ActualizarOportunidadRequest,
     ContactoResumen,
     ConversacionDetalleRespuesta,
     ConversacionesPaginadasRespuesta,
     ConversacionRespuesta,
+    CrearEmbudoRequest,
+    CrearEtapaEmbudoRequest,
+    CrearOportunidadRequest,
     EmbudoRespuesta,
     EtapaEmbudoRespuesta,
     MensajeRespuesta,
+    NotaContactoRespuesta,
+    NotasContactoPaginadasRespuesta,
     OportunidadesPaginadasRespuesta,
     OportunidadRespuesta,
+    ReordenarEtapasRequest,
     TotalEtapaRespuesta,
 )
 from app.messaging.services.envio_mensaje_service import EnvioMensajeService
@@ -84,6 +107,22 @@ from app.templates.services.templates_service import TemplatesService
 # Ventana de servicio al cliente de WhatsApp: 24 h desde el último
 # mensaje del contacto. Fuera de ella solo vale plantilla aprobada.
 _VENTANA_WHATSAPP_SEGUNDOS = 24 * 60 * 60
+
+# Etapas por defecto al crear un embudo (dimensionamiento §4): nombre,
+# es_ganada, es_perdida. Posiciones 0-5 en este orden.
+_ETAPAS_POR_DEFECTO: tuple[tuple[str, bool, bool], ...] = (
+    ("Nuevo", False, False),
+    ("Contactado", False, False),
+    ("Propuesta", False, False),
+    ("Negociación", False, False),
+    ("Ganado", True, False),
+    ("Perdido", False, True),
+)
+
+# Página de contactos al resolver un texto de búsqueda a teléfonos:
+# el filtro por teléfono rara vez casa con más, pero se pagina hasta
+# agotar el total para no perder contactos.
+_PAGINA_CONTACTOS_BUSQUEDA = 200
 
 
 def _extraer_message_id(resultado: dict) -> str | None:
@@ -123,8 +162,6 @@ class CrmService:
         self.templates_service = templates_service
         self.conversacion_repository = conversacion_repository
         self.mensaje_repository = mensaje_repository
-        # Sin uso en este corte de lectura: lo usa el historial 360°
-        # (línea de tiempo con notas) del siguiente incremento.
         self.nota_contacto_repository = nota_contacto_repository
         self.embudo_repository = embudo_repository
         self.etapa_embudo_repository = etapa_embudo_repository
@@ -320,17 +357,9 @@ class CrmService:
         sin asignar). El usuario debe existir y pertenecer al tenant."""
 
         conversacion = await self._obtener_conversacion_o_404(conversacion_public_id)
-        if asignado_usuario_public_id is None:
-            conversacion.asignado_usuario_id = None
-        else:
-            usuario = await self.auth_service.obtener_usuario_por_public_id(
-                asignado_usuario_public_id
-            )
-            if usuario is None:
-                raise UsuarioNoEncontradoError(
-                    "El usuario no existe o no pertenece a esta organización."
-                )
-            conversacion.asignado_usuario_id = usuario.id
+        conversacion.asignado_usuario_id = await self._resolver_asignado(
+            asignado_usuario_public_id
+        )
         conversacion = await self.conversacion_repository.update(conversacion)
         await self.session.commit()
         contactos, usuarios = await self._resolver_contexto([conversacion])
@@ -429,20 +458,48 @@ class CrmService:
         ]
 
     async def listar_oportunidades(
-        self, embudo_public_id: UUID, pagina: int, por_pagina: int
+        self,
+        embudo_public_id: UUID,
+        pagina: int,
+        por_pagina: int,
+        busqueda: str | None = None,
+        etapa_public_id: UUID | None = None,
+        asignado: bool | None = None,
+        asignado_usuario_public_id: UUID | None = None,
+        orden: OrdenOportunidad = OrdenOportunidad.actualizado_desc,
     ) -> OportunidadesPaginadasRespuesta:
-        embudo = await self.embudo_repository.obtener_por_public_id(embudo_public_id)
-        if embudo is None:
-            raise EmbudoNoEncontradoError(
-                "El embudo no existe o no pertenece a esta organización."
+        """Tablero de oportunidades de un embudo, con filtros y orden.
+        `busqueda` casa con el nombre o con el teléfono del contacto
+        (resuelto vía `ContactsService`). El conteo y los totales por
+        etapa usan el mismo filtro que el listado, para que columnas y
+        tarjetas coincidan."""
+
+        embudo = await self._obtener_embudo_o_404(embudo_public_id)
+        filtros = FiltrosOportunidad(
+            busqueda=busqueda.strip() if busqueda else None,
+            asignado=asignado,
+            orden=orden,
+        )
+        if filtros.busqueda:
+            filtros.contacto_ids = await self._resolver_contacto_ids_por_telefono(
+                filtros.busqueda
             )
-        total = await self.oportunidad_repository.contar_por_embudo(embudo.id)
+        if etapa_public_id is not None:
+            etapa = await self._obtener_etapa_o_404(etapa_public_id)
+            filtros.etapa_id = etapa.id
+        if asignado_usuario_public_id is not None:
+            filtros.asignado_usuario_id = await self._resolver_asignado(
+                asignado_usuario_public_id
+            )
+        total = await self.oportunidad_repository.contar_por_embudo(embudo.id, filtros)
         oportunidades = await self.oportunidad_repository.listar_por_embudo(
-            embudo.id, por_pagina, (pagina - 1) * por_pagina
+            embudo.id, por_pagina, (pagina - 1) * por_pagina, filtros
         )
         etapas = await self.etapa_embudo_repository.listar_por_embudo(embudo.id)
         etapas_por_id = {etapa.id: etapa for etapa in etapas}
-        totales = await self.oportunidad_repository.totales_por_etapa(embudo.id)
+        totales = await self.oportunidad_repository.totales_por_etapa(
+            embudo.id, filtros
+        )
         contactos, usuarios = await self._resolver_contactos_oportunidades(
             oportunidades
         )
@@ -466,6 +523,322 @@ class CrmService:
             por_pagina=por_pagina,
         )
 
+    async def obtener_oportunidad(
+        self, oportunidad_public_id: UUID
+    ) -> OportunidadRespuesta:
+        oportunidad = await self._obtener_oportunidad_o_404(oportunidad_public_id)
+        return await self._a_oportunidad_respuesta_de(oportunidad)
+
+    async def crear_oportunidad(
+        self, datos: CrearOportunidadRequest
+    ) -> OportunidadRespuesta:
+        """Crear una oportunidad. Sin etapa cae en la primera del embudo
+        por posición; sin nombre usa el teléfono del contacto; el
+        `estado` se deriva de la etapa destino."""
+
+        contacto = await self.contacts_service.obtener_contacto(
+            datos.contacto_public_id
+        )
+        embudo = await self._obtener_embudo_o_404(datos.embudo_public_id)
+        if datos.etapa_public_id is not None:
+            etapa = await self.etapa_embudo_repository.obtener_por_public_id(
+                datos.etapa_public_id
+            )
+            if etapa is None or etapa.embudo_id != embudo.id:
+                raise EtapaEmbudoNoEncontradaError(
+                    "La etapa no existe o no pertenece a este embudo."
+                )
+        else:
+            etapa = await self.etapa_embudo_repository.obtener_primera_por_embudo(
+                embudo.id
+            )
+            if etapa is None:
+                raise EtapaEmbudoNoEncontradaError("El embudo no tiene etapas todavía.")
+        oportunidad = await self.oportunidad_repository.add(
+            Oportunidad(
+                tenant_id=get_current_tenant_id(),
+                embudo_id=embudo.id,
+                etapa_id=etapa.id,
+                contacto_id=contacto.id,
+                nombre=datos.nombre or contacto.telefono,
+                valor=datos.valor,
+                moneda=datos.moneda,
+                probabilidad=datos.probabilidad,
+                fecha_cierre_esperada=datos.fecha_cierre_esperada,
+                proximo_paso=datos.proximo_paso,
+                estado=self._estado_desde_etapa(etapa),
+                asignado_usuario_id=await self._resolver_asignado(
+                    datos.asignado_usuario_public_id
+                ),
+            )
+        )
+        await self.session.commit()
+        return await self._a_oportunidad_respuesta_de(oportunidad)
+
+    async def actualizar_oportunidad(
+        self, oportunidad_public_id: UUID, datos: ActualizarOportunidadRequest
+    ) -> OportunidadRespuesta:
+        """Actualizar una oportunidad. Solo se tocan los campos que trae
+        la petición (`model_fields_set`): los nulos explícitos de
+        `fecha_cierre_esperada`, `proximo_paso` y
+        `asignado_usuario_public_id` limpian el valor. Con
+        `etapa_public_id` cambia también de embudo y su `estado` se
+        deriva de la etapa, igual que al moverla."""
+
+        oportunidad = await self._obtener_oportunidad_o_404(oportunidad_public_id)
+        campos = datos.model_fields_set
+        if "nombre" in campos and datos.nombre is not None:
+            oportunidad.nombre = datos.nombre
+        if "valor" in campos and datos.valor is not None:
+            oportunidad.valor = datos.valor
+        if "probabilidad" in campos and datos.probabilidad is not None:
+            oportunidad.probabilidad = datos.probabilidad
+        if "fecha_cierre_esperada" in campos:
+            oportunidad.fecha_cierre_esperada = datos.fecha_cierre_esperada
+        if "proximo_paso" in campos:
+            oportunidad.proximo_paso = datos.proximo_paso
+        if "asignado_usuario_public_id" in campos:
+            oportunidad.asignado_usuario_id = await self._resolver_asignado(
+                datos.asignado_usuario_public_id
+            )
+        if "etapa_public_id" in campos and datos.etapa_public_id is not None:
+            etapa = await self.etapa_embudo_repository.obtener_por_public_id(
+                datos.etapa_public_id
+            )
+            if etapa is None:
+                raise EtapaEmbudoNoEncontradaError(
+                    "La etapa no existe o no pertenece a esta organización."
+                )
+            oportunidad.etapa_id = etapa.id
+            oportunidad.embudo_id = etapa.embudo_id
+            oportunidad.estado = self._estado_desde_etapa(etapa)
+        oportunidad = await self.oportunidad_repository.update(oportunidad)
+        await self.session.commit()
+        return await self._a_oportunidad_respuesta_de(oportunidad)
+
+    async def crear_embudo(self, datos: CrearEmbudoRequest) -> EmbudoRespuesta:
+        """Crear un embudo con sus 6 etapas por defecto. Si es el primer
+        embudo del tenant queda predeterminado aunque no se pida; si se
+        pide predeterminado, se lo quita a los demás."""
+
+        tenant_id = get_current_tenant_id()
+        es_predeterminado = datos.es_predeterminado
+        if es_predeterminado:
+            await self._quitar_predeterminado()
+        elif await self.embudo_repository.contar() == 0:
+            es_predeterminado = True
+        embudo = await self.embudo_repository.add(
+            Embudo(
+                tenant_id=tenant_id,
+                nombre=datos.nombre,
+                es_predeterminado=es_predeterminado,
+            )
+        )
+        etapas = [
+            await self.etapa_embudo_repository.add(
+                EtapaEmbudo(
+                    tenant_id=tenant_id,
+                    embudo_id=embudo.id,
+                    nombre=nombre,
+                    posicion=posicion,
+                    color=None,
+                    es_ganada=es_ganada,
+                    es_perdida=es_perdida,
+                )
+            )
+            for posicion, (nombre, es_ganada, es_perdida) in enumerate(
+                _ETAPAS_POR_DEFECTO
+            )
+        ]
+        await self.session.commit()
+        return EmbudoRespuesta(
+            public_id=embudo.public_id,
+            nombre=embudo.nombre,
+            es_predeterminado=embudo.es_predeterminado,
+            etapas=[self._a_etapa_respuesta(etapa) for etapa in etapas],
+            creado_en=embudo.creado_en,
+        )
+
+    async def crear_etapa(
+        self, embudo_public_id: UUID, datos: CrearEtapaEmbudoRequest
+    ) -> EtapaEmbudoRespuesta:
+        """Crear una etapa al final del embudo. Si se marca ganada (o
+        perdida), se lo quita a las demás etapas del embudo: solo hay una
+        de cada."""
+
+        embudo = await self._obtener_embudo_o_404(embudo_public_id)
+        if datos.es_ganada:
+            await self._quitar_terminal(embudo.id, "es_ganada")
+        if datos.es_perdida:
+            await self._quitar_terminal(embudo.id, "es_perdida")
+        max_posicion = await self.etapa_embudo_repository.obtener_max_posicion(
+            embudo.id
+        )
+        etapa = await self.etapa_embudo_repository.add(
+            EtapaEmbudo(
+                tenant_id=get_current_tenant_id(),
+                embudo_id=embudo.id,
+                nombre=datos.nombre,
+                posicion=max_posicion + 1 if max_posicion is not None else 0,
+                color=datos.color,
+                es_ganada=datos.es_ganada,
+                es_perdida=datos.es_perdida,
+            )
+        )
+        await self.session.commit()
+        return self._a_etapa_respuesta(etapa)
+
+    async def actualizar_etapa(
+        self, etapa_public_id: UUID, datos: ActualizarEtapaEmbudoRequest
+    ) -> EtapaEmbudoRespuesta:
+        """Actualizar una etapa. Solo se tocan los campos que trae la
+        petición; un `color` nulo explícito lo limpia. Marcar ganada (o
+        perdida) se lo quita a las demás etapas del embudo y desmarca la
+        terminal contraria de esta misma etapa."""
+
+        etapa = await self._obtener_etapa_o_404(etapa_public_id)
+        campos = datos.model_fields_set
+        if "nombre" in campos and datos.nombre is not None:
+            etapa.nombre = datos.nombre
+        if "color" in campos:
+            etapa.color = datos.color
+        if "es_ganada" in campos and datos.es_ganada is not None:
+            if datos.es_ganada:
+                await self._quitar_terminal(etapa.embudo_id, "es_ganada")
+                etapa.es_perdida = False
+            etapa.es_ganada = datos.es_ganada
+        if "es_perdida" in campos and datos.es_perdida is not None:
+            if datos.es_perdida:
+                await self._quitar_terminal(etapa.embudo_id, "es_perdida")
+                etapa.es_ganada = False
+            etapa.es_perdida = datos.es_perdida
+        etapa = await self.etapa_embudo_repository.update(etapa)
+        await self.session.commit()
+        return self._a_etapa_respuesta(etapa)
+
+    async def reordenar_etapas(
+        self, embudo_public_id: UUID, datos: ReordenarEtapasRequest
+    ) -> list[EtapaEmbudoRespuesta]:
+        """Reordenar las etapas de un embudo. La lista debe coincidir
+        exactamente con sus etapas. Dos pasadas para no violar la unique
+        `(embudo_id, posicion)` a mitad del reorden: primero todas a un
+        desplazamiento temporal y luego al orden final."""
+
+        embudo = await self._obtener_embudo_o_404(embudo_public_id)
+        etapas = await self.etapa_embudo_repository.listar_por_embudo(embudo.id)
+        if {etapa.public_id for etapa in etapas} != set(datos.etapa_public_ids) or len(
+            set(datos.etapa_public_ids)
+        ) != len(datos.etapa_public_ids):
+            raise EtapasNoCoincidenError(
+                "El nuevo orden debe incluir todas las etapas del embudo, "
+                "sin faltar, sobrar ni repetir."
+            )
+        por_public_id = {etapa.public_id: etapa for etapa in etapas}
+        desplazamiento = len(etapas)
+        for etapa in etapas:
+            etapa.posicion += desplazamiento
+            await self.etapa_embudo_repository.update(etapa)
+        for posicion, public_id in enumerate(datos.etapa_public_ids):
+            etapa = por_public_id[public_id]
+            etapa.posicion = posicion
+            await self.etapa_embudo_repository.update(etapa)
+        await self.session.commit()
+        return [
+            self._a_etapa_respuesta(por_public_id[public_id])
+            for public_id in datos.etapa_public_ids
+        ]
+
+    async def eliminar_etapa(self, etapa_public_id: UUID) -> None:
+        """Eliminar una etapa vacía. Con oportunidades, o siendo la última
+        del embudo, no se puede eliminar (409)."""
+
+        etapa = await self._obtener_etapa_o_404(etapa_public_id)
+        if await self.oportunidad_repository.contar_por_etapa(etapa.id) > 0:
+            raise EliminarEtapaNoPermitidaError(
+                "Esta etapa tiene oportunidades: mueve las oportunidades "
+                "antes de eliminarla."
+            )
+        etapas = await self.etapa_embudo_repository.listar_por_embudo(etapa.embudo_id)
+        if len(etapas) <= 1:
+            raise EliminarEtapaNoPermitidaError(
+                "No se puede eliminar la última etapa del embudo."
+            )
+        await self.etapa_embudo_repository.delete(etapa)
+        await self.session.commit()
+
+    async def listar_notas_contacto(
+        self, contacto_public_id: UUID, pagina: int, por_pagina: int
+    ) -> NotasContactoPaginadasRespuesta:
+        contacto = await self.contacts_service.obtener_contacto(contacto_public_id)
+        total = await self.nota_contacto_repository.contar_por_contacto(contacto.id)
+        notas = await self.nota_contacto_repository.listar_por_contacto(
+            contacto.id, por_pagina, (pagina - 1) * por_pagina
+        )
+        autores = await self._resolver_usuarios(
+            [nota.usuario_id for nota in notas if nota.usuario_id is not None]
+        )
+        return NotasContactoPaginadasRespuesta(
+            notas=[
+                NotaContactoRespuesta(
+                    public_id=nota.public_id,
+                    cuerpo=nota.cuerpo,
+                    autor_public_id=(
+                        autores.get(nota.usuario_id)
+                        if nota.usuario_id is not None
+                        else None
+                    ),
+                    creado_en=nota.creado_en,
+                )
+                for nota in notas
+            ],
+            total=total,
+            pagina=pagina,
+            por_pagina=por_pagina,
+        )
+
+    async def crear_nota_contacto(
+        self, contacto_public_id: UUID, cuerpo: str, autor_usuario_id: int
+    ) -> NotaContactoRespuesta:
+        """Nota libre sobre un contacto, con el usuario de la sesión como
+        autor."""
+
+        contacto = await self.contacts_service.obtener_contacto(contacto_public_id)
+        nota = await self.nota_contacto_repository.add(
+            NotaContacto(
+                tenant_id=get_current_tenant_id(),
+                contacto_id=contacto.id,
+                usuario_id=autor_usuario_id,
+                cuerpo=cuerpo,
+            )
+        )
+        await self.session.commit()
+        autores = await self._resolver_usuarios([autor_usuario_id])
+        return NotaContactoRespuesta(
+            public_id=nota.public_id,
+            cuerpo=nota.cuerpo,
+            autor_public_id=autores.get(autor_usuario_id),
+            creado_en=nota.creado_en,
+        )
+
+    async def obtener_conversacion_de_contacto(
+        self, contacto_public_id: UUID
+    ) -> ConversacionRespuesta:
+        """La conversación más reciente de un contacto, cualquier canal.
+        404 si el contacto no tiene conversaciones."""
+
+        contacto = await self.contacts_service.obtener_contacto(contacto_public_id)
+        conversacion = (
+            await self.conversacion_repository.obtener_mas_reciente_por_contacto(
+                contacto.id
+            )
+        )
+        if conversacion is None:
+            raise ConversacionNoEncontradaError(
+                "Este contacto no tiene conversaciones todavía."
+            )
+        contactos, usuarios = await self._resolver_contexto([conversacion])
+        return self._a_conversacion_respuesta(conversacion, contactos, usuarios)
+
     async def mover_etapa(
         self, oportunidad_public_id: UUID, etapa_public_id: UUID
     ) -> OportunidadRespuesta:
@@ -475,13 +848,24 @@ class CrmService:
         deriva de la etapa destino (ganada/perdida si es terminal,
         abierta si no)."""
 
-        oportunidad = await self.oportunidad_repository.obtener_por_public_id(
-            oportunidad_public_id
-        )
-        if oportunidad is None:
-            raise OportunidadNoEncontradaError(
-                "La oportunidad no existe o no pertenece a esta organización."
+        oportunidad = await self._obtener_oportunidad_o_404(oportunidad_public_id)
+        etapa = await self._obtener_etapa_o_404(etapa_public_id)
+        oportunidad.etapa_id = etapa.id
+        oportunidad.embudo_id = etapa.embudo_id
+        oportunidad.estado = self._estado_desde_etapa(etapa)
+        oportunidad = await self.oportunidad_repository.update(oportunidad)
+        await self.session.commit()
+        return await self._a_oportunidad_respuesta_de(oportunidad)
+
+    async def _obtener_embudo_o_404(self, embudo_public_id: UUID) -> Embudo:
+        embudo = await self.embudo_repository.obtener_por_public_id(embudo_public_id)
+        if embudo is None:
+            raise EmbudoNoEncontradoError(
+                "El embudo no existe o no pertenece a esta organización."
             )
+        return embudo
+
+    async def _obtener_etapa_o_404(self, etapa_public_id: UUID) -> EtapaEmbudo:
         etapa = await self.etapa_embudo_repository.obtener_por_public_id(
             etapa_public_id
         )
@@ -489,26 +873,84 @@ class CrmService:
             raise EtapaEmbudoNoEncontradaError(
                 "La etapa no existe o no pertenece a esta organización."
             )
-        oportunidad.etapa_id = etapa.id
-        oportunidad.embudo_id = etapa.embudo_id
-        oportunidad.estado = (
-            EstadoOportunidad.ganada
-            if etapa.es_ganada
-            else (
-                EstadoOportunidad.perdida
-                if etapa.es_perdida
-                else EstadoOportunidad.abierta
-            )
+        return etapa
+
+    async def _obtener_oportunidad_o_404(
+        self, oportunidad_public_id: UUID
+    ) -> Oportunidad:
+        oportunidad = await self.oportunidad_repository.obtener_por_public_id(
+            oportunidad_public_id
         )
-        oportunidad = await self.oportunidad_repository.update(oportunidad)
-        await self.session.commit()
+        if oportunidad is None:
+            raise OportunidadNoEncontradaError(
+                "La oportunidad no existe o no pertenece a esta organización."
+            )
+        return oportunidad
+
+    @staticmethod
+    def _estado_desde_etapa(etapa: EtapaEmbudo) -> EstadoOportunidad:
+        if etapa.es_ganada:
+            return EstadoOportunidad.ganada
+        if etapa.es_perdida:
+            return EstadoOportunidad.perdida
+        return EstadoOportunidad.abierta
+
+    async def _resolver_asignado(
+        self, asignado_usuario_public_id: UUID | None
+    ) -> int | None:
+        """Id interno del usuario asignado (`None` deja sin asignar). El
+        usuario debe existir y pertenecer al tenant."""
+        if asignado_usuario_public_id is None:
+            return None
+        usuario = await self.auth_service.obtener_usuario_por_public_id(
+            asignado_usuario_public_id
+        )
+        if usuario is None:
+            raise UsuarioNoEncontradoError(
+                "El usuario no existe o no pertenece a esta organización."
+            )
+        return usuario.id
+
+    async def _quitar_predeterminado(self) -> None:
+        for embudo in await self.embudo_repository.listar():
+            if embudo.es_predeterminado:
+                embudo.es_predeterminado = False
+                await self.embudo_repository.update(embudo)
+
+    async def _quitar_terminal(self, embudo_id: int, campo: str) -> None:
+        """Quita la marca terminal (`es_ganada` o `es_perdida`) de las
+        etapas del embudo: solo puede haber una ganada y una perdida."""
+        for etapa in await self.etapa_embudo_repository.listar_por_embudo(embudo_id):
+            if getattr(etapa, campo):
+                setattr(etapa, campo, False)
+                await self.etapa_embudo_repository.update(etapa)
+
+    async def _resolver_contacto_ids_por_telefono(self, texto: str) -> list[int]:
+        """Contactos cuyo teléfono casa con el texto (ILIKE). Se pagina
+        hasta agotar el total para no perder contactos si hay más de una
+        página."""
+        ids: list[int] = []
+        pagina = 1
+        while True:
+            contactos, total = await self.contacts_service.listar_contactos(
+                pagina, _PAGINA_CONTACTOS_BUSQUEDA, texto
+            )
+            ids.extend(contacto.id for contacto in contactos)
+            if len(ids) >= total or not contactos:
+                break
+            pagina += 1
+        return ids
+
+    async def _a_oportunidad_respuesta_de(
+        self, oportunidad: Oportunidad
+    ) -> OportunidadRespuesta:
         embudo = await self.embudo_repository.get_by_id(oportunidad.embudo_id)
         if embudo is None:  # No debería pasar: la FK con CASCADE lo garantiza.
             raise EmbudoNoEncontradoError(
                 "El embudo no existe o no pertenece a esta organización."
             )
         etapas = await self.etapa_embudo_repository.listar_por_embudo(embudo.id)
-        etapas_por_id = {e.id: e for e in etapas}
+        etapas_por_id = {etapa.id: etapa for etapa in etapas}
         contactos, usuarios = await self._resolver_contactos_oportunidades(
             [oportunidad]
         )
@@ -579,7 +1021,9 @@ class CrmService:
             public_id=conversacion.public_id,
             contacto=(
                 ContactoResumen(
-                    public_id=contacto.public_id, telefono=contacto.telefono
+                    public_id=contacto.public_id,
+                    telefono=contacto.telefono,
+                    variables=contacto.variables,
                 )
                 if contacto is not None
                 else None
@@ -623,7 +1067,9 @@ class CrmService:
             etapa_nombre=etapa.nombre,
             contacto=(
                 ContactoResumen(
-                    public_id=contacto.public_id, telefono=contacto.telefono
+                    public_id=contacto.public_id,
+                    telefono=contacto.telefono,
+                    variables=contacto.variables,
                 )
                 if contacto is not None
                 else None

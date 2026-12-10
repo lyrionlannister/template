@@ -30,3 +30,18 @@ class EstadoOportunidad(enum.StrEnum):
     abierta = "abierta"
     ganada = "ganada"
     perdida = "perdida"
+
+
+class OrdenOportunidad(enum.StrEnum):
+    """Orden del listado de oportunidades de un embudo. En cierre, los
+    nulos van al final en ambos sentidos."""
+
+    actualizado_desc = "actualizado_desc"
+    valor_desc = "valor_desc"
+    valor_asc = "valor_asc"
+    creado_desc = "creado_desc"
+    creado_asc = "creado_asc"
+    nombre_asc = "nombre_asc"
+    nombre_desc = "nombre_desc"
+    cierre_asc = "cierre_asc"
+    cierre_desc = "cierre_desc"

@@ -8,9 +8,10 @@ interno no se expone en ningún schema.
 
 from datetime import date, datetime
 from decimal import Decimal
+from typing import Self
 from uuid import UUID
 
-from pydantic import field_serializer
+from pydantic import Field, field_serializer, field_validator, model_validator
 
 from app.core.schemas.base_schema import BaseSchema
 from app.crm.enums.crm_enums import (
@@ -22,9 +23,21 @@ from app.crm.enums.crm_enums import (
 )
 
 
+def _texto_no_vacio(cls: type, valor: str | None) -> str | None:
+    """Recorta el texto; un texto solo con espacios no es contenido.
+    Pensada para reutilizarse como `field_validator` (`classmethod`)."""
+    if valor is None:
+        return None
+    valor = valor.strip()
+    if not valor:
+        raise ValueError("El texto no puede estar vacío.")
+    return valor
+
+
 class ContactoResumen(BaseSchema):
     public_id: UUID
     telefono: str
+    variables: dict[str, str] = Field(default_factory=dict)
 
 
 class ConversacionRespuesta(BaseSchema):
@@ -146,3 +159,152 @@ class OportunidadesPaginadasRespuesta(BaseSchema):
     total: int
     pagina: int
     por_pagina: int
+
+
+class CrearOportunidadRequest(BaseSchema):
+    """Crear una oportunidad. Sin `etapa_public_id` cae en la primera
+    etapa del embudo por posición; sin `nombre` usa el teléfono del
+    contacto. El `estado` se deriva de la etapa destino."""
+
+    contacto_public_id: UUID
+    embudo_public_id: UUID
+    etapa_public_id: UUID | None = None
+    nombre: str | None = None
+    valor: Decimal = Field(ge=0)
+    moneda: str = "COP"
+    probabilidad: int = Field(default=0, ge=0, le=100)
+    fecha_cierre_esperada: date | None = None
+    proximo_paso: str | None = None
+    asignado_usuario_public_id: UUID | None = None
+
+    _recortar_nombre = field_validator("nombre", mode="after")(
+        classmethod(_texto_no_vacio)
+    )
+    _recortar_proximo_paso = field_validator("proximo_paso", mode="after")(
+        classmethod(_texto_no_vacio)
+    )
+
+    @field_validator("moneda")
+    @classmethod
+    def _normalizar_moneda(cls, valor: str) -> str:
+        valor = valor.strip().upper()
+        if len(valor) != 3 or not valor.isalpha():
+            raise ValueError("La moneda debe ser un código ISO 4217 de 3 letras.")
+        return valor
+
+
+class ActualizarOportunidadRequest(BaseSchema):
+    """Actualizar una oportunidad. Todo opcional, pero hay que indicar al
+    menos un campo. Con `etapa_public_id` la oportunidad cambia también
+    de embudo (al embudo de la etapa) y su `estado` se deriva de la
+    etapa, igual que al moverla. Los campos nulos explícitos
+    (`fecha_cierre_esperada`, `proximo_paso`,
+    `asignado_usuario_public_id`) limpian el valor."""
+
+    nombre: str | None = None
+    valor: Decimal | None = Field(default=None, ge=0)
+    probabilidad: int | None = Field(default=None, ge=0, le=100)
+    fecha_cierre_esperada: date | None = None
+    proximo_paso: str | None = None
+    asignado_usuario_public_id: UUID | None = None
+    etapa_public_id: UUID | None = None
+
+    _recortar_nombre = field_validator("nombre", mode="after")(
+        classmethod(_texto_no_vacio)
+    )
+    _recortar_proximo_paso = field_validator("proximo_paso", mode="after")(
+        classmethod(_texto_no_vacio)
+    )
+
+    @model_validator(mode="after")
+    def _al_menos_un_campo(self) -> Self:
+        if not self.model_fields_set:
+            raise ValueError("Indica al menos un campo para actualizar.")
+        return self
+
+
+class CrearEmbudoRequest(BaseSchema):
+    """Crear un embudo con sus 6 etapas por defecto (Nuevo, Contactado,
+    Propuesta, Negociación, Ganado, Perdido). Si es el primer embudo del
+    tenant queda predeterminado aunque no se pida."""
+
+    nombre: str = Field(min_length=1)
+    es_predeterminado: bool = False
+
+    _recortar_nombre = field_validator("nombre", mode="after")(
+        classmethod(_texto_no_vacio)
+    )
+
+
+class CrearEtapaEmbudoRequest(BaseSchema):
+    """Crear una etapa al final del embudo (`posicion` = máx + 1). Una
+    etapa no puede ser ganada y perdida a la vez."""
+
+    nombre: str = Field(min_length=1)
+    color: str | None = None
+    es_ganada: bool = False
+    es_perdida: bool = False
+
+    _recortar_nombre = field_validator("nombre", mode="after")(
+        classmethod(_texto_no_vacio)
+    )
+
+    @model_validator(mode="after")
+    def _terminal_unica(self) -> Self:
+        if self.es_ganada and self.es_perdida:
+            raise ValueError("Una etapa no puede ser ganada y perdida a la vez.")
+        return self
+
+
+class ActualizarEtapaEmbudoRequest(BaseSchema):
+    """Actualizar una etapa. Todo opcional, pero hay que indicar al menos
+    un campo. Un `color` nulo explícito lo limpia."""
+
+    nombre: str | None = None
+    color: str | None = None
+    es_ganada: bool | None = None
+    es_perdida: bool | None = None
+
+    _recortar_nombre = field_validator("nombre", mode="after")(
+        classmethod(_texto_no_vacio)
+    )
+
+    @model_validator(mode="after")
+    def _al_menos_un_campo_y_terminal_unica(self) -> Self:
+        if not self.model_fields_set:
+            raise ValueError("Indica al menos un campo para actualizar.")
+        if self.es_ganada and self.es_perdida:
+            raise ValueError("Una etapa no puede ser ganada y perdida a la vez.")
+        return self
+
+
+class ReordenarEtapasRequest(BaseSchema):
+    """Nuevo orden de las etapas del embudo: la lista debe coincidir
+    exactamente con sus etapas (las mismas, sin faltar ni sobrar)."""
+
+    etapa_public_ids: list[UUID]
+
+
+class NotaContactoRespuesta(BaseSchema):
+    public_id: UUID
+    cuerpo: str
+    autor_public_id: UUID | None
+    creado_en: datetime
+
+
+class NotasContactoPaginadasRespuesta(BaseSchema):
+    notas: list[NotaContactoRespuesta]
+    total: int
+    pagina: int
+    por_pagina: int
+
+
+class CrearNotaContactoRequest(BaseSchema):
+    """Nota libre sobre un contacto. El autor es el usuario de la sesión
+    actual."""
+
+    cuerpo: str = Field(min_length=1)
+
+    _recortar_cuerpo = field_validator("cuerpo", mode="after")(
+        classmethod(_texto_no_vacio)
+    )

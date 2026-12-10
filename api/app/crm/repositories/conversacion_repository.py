@@ -48,6 +48,25 @@ class ConversacionRepository(TenantScopedRepository[Conversacion]):
         )
         return resultado.scalars().first()
 
+    async def obtener_mas_reciente_por_contacto(
+        self, contacto_id: int
+    ) -> Conversacion | None:
+        """La conversación más reciente de un contacto, cualquier canal:
+        la última con actividad (`ultimo_mensaje_en`); sin actividad,
+        la creada más tarde. La usa el historial 360° del contacto."""
+
+        resultado = await self.session.execute(
+            self.scoped()
+            .where(Conversacion.contacto_id == contacto_id)
+            .order_by(
+                Conversacion.ultimo_mensaje_en.desc().nulls_last(),
+                Conversacion.creado_en.desc(),
+                Conversacion.id.desc(),
+            )
+            .limit(1)
+        )
+        return resultado.scalars().first()
+
     async def listar(
         self,
         limite: int,

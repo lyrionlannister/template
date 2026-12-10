@@ -7,6 +7,7 @@ export type EstadoOportunidad = "abierta" | "ganada" | "perdida";
 export interface ContactoResumen {
   publicId: string;
   telefono: string;
+  variables: Record<string, string>;
 }
 
 export interface Conversacion {
@@ -89,6 +90,64 @@ export interface TotalEtapa {
 export interface OportunidadesPaginadas {
   oportunidades: Oportunidad[];
   totalesPorEtapa: TotalEtapa[];
+  total: number;
+  pagina: number;
+  porPagina: number;
+}
+
+export type OrdenOportunidad =
+  | "actualizado_desc"
+  | "valor_desc"
+  | "valor_asc"
+  | "creado_desc"
+  | "creado_asc"
+  | "nombre_asc"
+  | "nombre_desc"
+  | "cierre_asc"
+  | "cierre_desc";
+
+export type FiltroAsignado = "todos" | "sin_asignar" | "con_asignado" | "mios";
+
+export interface FiltrosOportunidades {
+  busqueda?: string;
+  etapaPublicId?: string;
+  asignado?: boolean;
+  asignadoUsuarioPublicId?: string;
+  orden?: OrdenOportunidad;
+}
+
+export interface CrearOportunidad {
+  contactoPublicId: string;
+  embudoPublicId: string;
+  etapaPublicId: string | null;
+  nombre: string | null;
+  valor: string;
+  moneda: string;
+  probabilidad: number;
+  fechaCierreEsperada: string | null;
+  proximoPaso: string | null;
+  asignadoUsuarioPublicId: string | null;
+}
+
+export interface ActualizarOportunidad {
+  nombre?: string;
+  valor?: string;
+  probabilidad?: number;
+  fechaCierreEsperada?: string | null;
+  proximoPaso?: string | null;
+  asignadoUsuarioPublicId?: string | null;
+  etapaPublicId?: string;
+}
+
+export interface NotaContacto {
+  publicId: string;
+  cuerpo: string;
+  autorPublicId: string | null;
+  creadoEn: string;
+}
+
+export interface NotasPaginadas {
+  notas: NotaContacto[];
   total: number;
   pagina: number;
   porPagina: number;

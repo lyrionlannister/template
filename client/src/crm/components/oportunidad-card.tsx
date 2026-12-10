@@ -1,37 +1,45 @@
 import type { FC } from "react";
-import { CalendarDays, MoreVertical } from "lucide-react";
+import { MessageSquare, MoreVertical, Phone, StickyNote } from "lucide-react";
+import { Avatar } from "../../ui/components/avatar";
 import { Dropdown } from "../../ui/components/dropdown";
 import type { DropdownItemData } from "../../ui/props/dropdown-props";
-import { Pill } from "../../ui/components/pill";
-import { formatFecha } from "../../shared/utils/format-fecha";
+import { cn } from "../../shared/utils/cn";
 import type { Embudo, EtapaEmbudo, Oportunidad } from "../types/crm";
-import { formatMoneda } from "../utils/crm-utils";
+import { formatMoneda, inicialesDeNombre, nombreContacto, nombreNegocio } from "../utils/crm-utils";
 
 interface OportunidadCardProps {
   oportunidad: Oportunidad;
+  embudoNombre: string;
   etapas: EtapaEmbudo[];
   embudos: Embudo[];
+  arrastrando: boolean;
+  onArrastrarInicio: (oportunidad: Oportunidad) => void;
+  onArrastrarFin: () => void;
   onMover: (oportunidad: Oportunidad, etapaPublicId: string) => void;
+  onAbrir: (oportunidad: Oportunidad) => void;
+  onMensaje: (oportunidad: Oportunidad) => void;
+  onNota: (oportunidad: Oportunidad) => void;
 }
 
-const ESTADO_PILL: Record<Oportunidad["estado"], "ok" | "err" | "neutral"> = {
-  ganada: "ok",
-  perdida: "err",
-  abierta: "neutral",
-};
-
-const ESTADO_LABEL: Record<Oportunidad["estado"], string> = {
-  ganada: "Ganada",
-  perdida: "Perdida",
-  abierta: "Abierta",
-};
+const CLASE_ICONO_ACCION =
+  "w-8 h-8 grid place-items-center rounded-lg text-ink-2 hover:bg-surface-2 hover:text-brand-ink transition-colors duration-fast ease-out";
 
 export const OportunidadCard: FC<OportunidadCardProps> = ({
   oportunidad,
+  embudoNombre,
   etapas,
   embudos,
+  arrastrando,
+  onArrastrarInicio,
+  onArrastrarFin,
   onMover,
+  onAbrir,
+  onMensaje,
+  onNota,
 }) => {
+  const contacto = oportunidad.contacto;
+  const nombre = nombreContacto(contacto);
+  const negocio = nombreNegocio(contacto);
   const otrasEtapas = etapas.filter((etapa) => etapa.publicId !== oportunidad.etapaPublicId);
   // Mover a otro embudo: los demás embudos del tenant con sus etapas.
   // El arrastre del Kanban se queda dentro del mismo embudo; el cambio
@@ -57,44 +65,106 @@ export const OportunidadCard: FC<OportunidadCardProps> = ({
         ]
       : []),
   ];
+
   return (
     <article
       draggable
       onDragStart={(event) => {
         event.dataTransfer.setData("text/plain", oportunidad.publicId);
         event.dataTransfer.effectAllowed = "move";
+        onArrastrarInicio(oportunidad);
       }}
-      className="bg-surface border border-border rounded-xl p-3 cursor-grab active:cursor-grabbing hover:border-border-strong transition-colors duration-fast ease-out"
+      onDragEnd={onArrastrarFin}
+      onClick={() => onAbrir(oportunidad)}
+      className={cn(
+        "bg-surface border border-border rounded-xl p-3.5 cursor-grab active:cursor-grabbing hover:border-border-strong",
+        "transition-all duration-fast ease-out",
+        arrastrando && "scale-[1.03] shadow-lg opacity-70 rotate-[0.5deg]",
+      )}
     >
       <div className="flex items-start justify-between gap-2">
-        <h4 className="font-semibold text-sm min-w-0 break-words">{oportunidad.nombre}</h4>
-        <Dropdown
-          trigger={
-            <span
-              className="w-8 h-8 -mr-1 -mt-0.5 grid place-items-center rounded-lg text-ink-3 hover:bg-surface-2 hover:text-ink flex-none"
-              aria-label={`Mover ${oportunidad.nombre}`}
-            >
-              <MoreVertical className="size-4" aria-hidden />
-            </span>
-          }
-          items={itemsMenu}
-        />
+        <h4 className="font-semibold text-sm min-w-0 break-words leading-snug">{nombre}</h4>
+        <div className="flex items-center gap-1 flex-none">
+          <Avatar initials={inicialesDeNombre(nombre)} variant="brand" className="w-8 h-8 text-[11px]" />
+          <span onClick={(event) => event.stopPropagation()}>
+            <Dropdown
+              trigger={
+                <span
+                  className="w-8 h-8 grid place-items-center rounded-lg text-ink-3 hover:bg-surface-2 hover:text-ink"
+                  aria-label={`Mover ${nombre}`}
+                >
+                  <MoreVertical className="size-4" aria-hidden />
+                </span>
+              }
+              items={itemsMenu}
+            />
+          </span>
+        </div>
       </div>
-      <p className="text-[13px] font-semibold mt-1">{formatMoneda(oportunidad.valor, oportunidad.moneda)}</p>
-      <p className="text-ink-2 text-xs mt-1 truncate">{oportunidad.contacto?.telefono ?? "Sin contacto"}</p>
-      <div className="flex items-center gap-2 mt-2.5 flex-wrap">
-        <Pill variant={ESTADO_PILL[oportunidad.estado]}>{ESTADO_LABEL[oportunidad.estado]}</Pill>
-        <span className="text-ink-3 text-xs">{oportunidad.probabilidad}% prob.</span>
+
+      {oportunidad.nombre && oportunidad.nombre !== nombre && (
+        <p className="text-ink-2 text-xs mt-1 truncate">{oportunidad.nombre}</p>
+      )}
+
+      <dl className="mt-2.5 space-y-1.5 text-[13px]">
+        {negocio && (
+          <div className="flex gap-2">
+            <dt className="text-ink-2 flex-none">Business name:</dt>
+            <dd className="min-w-0 truncate font-medium">{negocio}</dd>
+          </div>
+        )}
+        <div className="flex gap-2">
+          <dt className="text-ink-2 flex-none">Value:</dt>
+          <dd className="min-w-0 truncate font-medium">{formatMoneda(oportunidad.valor, oportunidad.moneda)}</dd>
+        </div>
+        <div className="flex gap-2">
+          <dt className="text-ink-2 flex-none">Pipeline:</dt>
+          <dd className="min-w-0 truncate">{embudoNombre}</dd>
+        </div>
+      </dl>
+
+      <div className="flex items-center gap-0.5 mt-3 pt-2.5 border-t border-border/70">
+        {contacto?.telefono ? (
+          <a
+            href={`tel:${contacto.telefono}`}
+            onClick={(event) => event.stopPropagation()}
+            className={CLASE_ICONO_ACCION}
+            aria-label={`Llamar a ${nombre}`}
+            title="Llamar"
+          >
+            <Phone className="size-4" aria-hidden />
+          </a>
+        ) : (
+          <span className={cn(CLASE_ICONO_ACCION, "opacity-40")} title="Sin teléfono">
+            <Phone className="size-4" aria-hidden />
+          </span>
+        )}
+        <button
+          type="button"
+          onClick={(event) => {
+            event.stopPropagation();
+            onMensaje(oportunidad);
+          }}
+          className={CLASE_ICONO_ACCION}
+          aria-label={`Escribir a ${nombre}`}
+          title="Mensaje"
+        >
+          <MessageSquare className="size-4" aria-hidden />
+        </button>
+        <button
+          type="button"
+          onClick={(event) => {
+            event.stopPropagation();
+            onNota(oportunidad);
+          }}
+          className={CLASE_ICONO_ACCION}
+          aria-label={`Notas de ${nombre}`}
+          title="Notas"
+        >
+          <StickyNote className="size-4" aria-hidden />
+        </button>
+        <span className="ml-auto text-ink-3 text-xs">{oportunidad.probabilidad}% prob.</span>
       </div>
-      {oportunidad.fechaCierreEsperada && (
-        <p className="flex items-center gap-1.5 text-ink-2 text-xs mt-2">
-          <CalendarDays className="size-3.5 flex-none" aria-hidden />
-          Cierre: {formatFecha(oportunidad.fechaCierreEsperada)}
-        </p>
-      )}
-      {oportunidad.proximoPaso && (
-        <p className="text-ink-2 text-xs mt-1.5 line-clamp-2">Siguiente: {oportunidad.proximoPaso}</p>
-      )}
     </article>
   );
 };

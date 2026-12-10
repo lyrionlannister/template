@@ -38,3 +38,13 @@ class OportunidadNoEncontradaError(ValueError):
 
 class EtapaEmbudoNoEncontradaError(ValueError):
     """La etapa no existe o no pertenece a esta organización."""
+
+
+class EliminarEtapaNoPermitidaError(ValueError):
+    """La etapa no se puede eliminar: tiene oportunidades o es la última
+    del embudo."""
+
+
+class EtapasNoCoincidenError(ValueError):
+    """La lista de etapas del reorden no coincide con las etapas del
+    embudo: falta o sobra alguna, o hay repetidas."""
