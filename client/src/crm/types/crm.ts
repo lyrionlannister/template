@@ -144,10 +144,49 @@ export interface NotaContacto {
   cuerpo: string;
   autorPublicId: string | null;
   creadoEn: string;
+  actualizadoEn: string;
 }
 
 export interface NotasPaginadas {
   notas: NotaContacto[];
+  total: number;
+  pagina: number;
+  porPagina: number;
+}
+
+export type TipoEventoHistorial = "mensaje" | "nota" | "oportunidad";
+
+export interface EventoHistorial {
+  tipo: TipoEventoHistorial;
+  publicId: string;
+  creadoEn: string;
+  // Mensaje: de cualquiera de las conversaciones del contacto.
+  direccion: DireccionMensaje | null;
+  canal: CanalConversacion | null;
+  cuerpo: string | null;
+  estadoMensaje: EstadoMensaje | null;
+  conversacionPublicId: string | null;
+  // Nota: quién la escribió (null si el autor ya no existe).
+  autorPublicId: string | null;
+  // Nota: última edición; difiere de `creadoEn` cuando se editó.
+  notaActualizadoEn: string | null;
+  // Oportunidad: evento derivado, sin tabla de movimientos. `creadoEn`
+  // es la última actualización; `esCreacion` dice si es la creación o
+  // una actualización posterior (cambio de etapa, de valor o de datos).
+  oportunidadNombre: string | null;
+  oportunidadValor: string | null;
+  oportunidadMoneda: string | null;
+  oportunidadEstado: EstadoOportunidad | null;
+  etapaNombre: string | null;
+  embudoNombre: string | null;
+  embudoPublicId: string | null;
+  esCreacion: boolean | null;
+  oportunidadCreadoEn: string | null;
+}
+
+export interface HistorialContacto {
+  contacto: ContactoResumen;
+  eventos: EventoHistorial[];
   total: number;
   pagina: number;
   porPagina: number;

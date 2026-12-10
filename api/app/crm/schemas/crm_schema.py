@@ -20,6 +20,7 @@ from app.crm.enums.crm_enums import (
     EstadoConversacion,
     EstadoMensaje,
     EstadoOportunidad,
+    TipoEventoHistorial,
 )
 
 
@@ -290,6 +291,7 @@ class NotaContactoRespuesta(BaseSchema):
     cuerpo: str
     autor_public_id: UUID | None
     creado_en: datetime
+    actualizado_en: datetime
 
 
 class NotasContactoPaginadasRespuesta(BaseSchema):
@@ -308,3 +310,68 @@ class CrearNotaContactoRequest(BaseSchema):
     _recortar_cuerpo = field_validator("cuerpo", mode="after")(
         classmethod(_texto_no_vacio)
     )
+
+
+class ActualizarNotaContactoRequest(BaseSchema):
+    """Actualizar el cuerpo de una nota. Cualquier usuario del tenant
+    puede editarla: la nota sigue registrando a su autor original."""
+
+    cuerpo: str = Field(min_length=1)
+
+    _recortar_cuerpo = field_validator("cuerpo", mode="after")(
+        classmethod(_texto_no_vacio)
+    )
+
+
+class EventoHistorialRespuesta(BaseSchema):
+    """Un evento de la línea de tiempo del contacto. La línea de tiempo
+    es una vista, no una tabla: une mensajes, notas y oportunidades sin
+    duplicar datos (dimensionamiento §3).
+
+    Solo los campos del `tipo` del evento traen valor; el resto es
+    `None`. El evento de oportunidad es derivado: no hay tabla de
+    movimientos, así que la fecha del evento (`creado_en`) es la última
+    actualización de la oportunidad, `oportunidad_creado_en` es su
+    creación y `es_creacion` dice si el evento es la creación (ambas
+    fechas iguales) o una actualización posterior (cambio de etapa,
+    de valor, de datos)."""
+
+    tipo: TipoEventoHistorial
+    public_id: UUID
+    creado_en: datetime
+    # Mensaje: de cualquiera de las conversaciones del contacto.
+    direccion: DireccionMensaje | None = None
+    canal: CanalConversacion | None = None
+    cuerpo: str | None = None
+    estado_mensaje: EstadoMensaje | None = None
+    conversacion_public_id: UUID | None = None
+    # Nota: quién la escribió (None si el autor ya no existe).
+    autor_public_id: UUID | None = None
+    # Nota: última edición, para marcarla como editada cuando difiere
+    # de `creado_en` (None en mensajes y oportunidades).
+    nota_actualizado_en: datetime | None = None
+    # Oportunidad: evento derivado (ver docstring de la clase).
+    oportunidad_nombre: str | None = None
+    oportunidad_valor: Decimal | None = None
+    oportunidad_moneda: str | None = None
+    oportunidad_estado: EstadoOportunidad | None = None
+    etapa_nombre: str | None = None
+    embudo_nombre: str | None = None
+    embudo_public_id: UUID | None = None
+    es_creacion: bool | None = None
+    oportunidad_creado_en: datetime | None = None
+
+    @field_serializer("oportunidad_valor")
+    def _serializar_valor_oportunidad(self, valor: Decimal | None) -> str | None:
+        return str(valor) if valor is not None else None
+
+
+class HistorialContactoPaginadoRespuesta(BaseSchema):
+    """Línea de tiempo de un contacto, la más reciente primero, con
+    paginación como los demás listados."""
+
+    contacto: ContactoResumen
+    eventos: list[EventoHistorialRespuesta]
+    total: int
+    pagina: int
+    por_pagina: int

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FC } from "react";
-import { Phone, StickyNote, UserMinus, UserPlus, X } from "lucide-react";
+import { Link } from "react-router";
+import { History, Phone, StickyNote, UserMinus, UserPlus, X } from "lucide-react";
 import { ApiError } from "../../shared/types/api-error";
 import { formatFecha } from "../../shared/utils/format-fecha";
 import { cn } from "../../shared/utils/cn";
@@ -258,6 +259,15 @@ export const OportunidadDrawer: FC<OportunidadDrawerProps> = ({
                 </a>
               )}
               {negocio && <p className="text-ink-2 text-[13px] mt-0.5 truncate">{negocio}</p>}
+              {contacto && (
+                <Link
+                  to={`/crm/contactos/${contacto.publicId}`}
+                  className="inline-flex items-center gap-1.5 text-brand text-[13px] font-medium mt-1.5 hover:underline"
+                >
+                  <History className="size-3.5" aria-hidden />
+                  Ver historial del contacto
+                </Link>
+              )}
             </div>
           </div>
           <button

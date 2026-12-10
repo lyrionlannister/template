@@ -32,6 +32,17 @@ class EstadoOportunidad(enum.StrEnum):
     perdida = "perdida"
 
 
+class TipoEventoHistorial(enum.StrEnum):
+    """Tipo de evento de la línea de tiempo del contacto: un mensaje de
+    cualquiera de sus conversaciones, una nota libre, o una oportunidad
+    (evento derivado: no hay tabla de movimientos; la fecha del evento
+    es la última actualización de la oportunidad)."""
+
+    mensaje = "mensaje"
+    nota = "nota"
+    oportunidad = "oportunidad"
+
+
 class OrdenOportunidad(enum.StrEnum):
     """Orden del listado de oportunidades de un embudo. En cierre, los
     nulos van al final en ambos sentidos."""

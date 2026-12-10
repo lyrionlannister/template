@@ -13,6 +13,9 @@ from app.core.database.session import get_db_session
 from app.crm.repositories.conversacion_repository import ConversacionRepository
 from app.crm.repositories.embudo_repository import EmbudoRepository
 from app.crm.repositories.etapa_embudo_repository import EtapaEmbudoRepository
+from app.crm.repositories.historial_contacto_repository import (
+    HistorialContactoRepository,
+)
 from app.crm.repositories.mensaje_repository import MensajeRepository
 from app.crm.repositories.nota_contacto_repository import NotaContactoRepository
 from app.crm.repositories.oportunidad_repository import OportunidadRepository
@@ -39,6 +42,7 @@ def get_crm_service(
         ConversacionRepository(session),
         MensajeRepository(session),
         NotaContactoRepository(session),
+        HistorialContactoRepository(session),
         EmbudoRepository(session),
         EtapaEmbudoRepository(session),
         OportunidadRepository(session),

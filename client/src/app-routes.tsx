@@ -23,6 +23,7 @@ import { ContactosPage } from "./contacts/pages/contactos-page";
 import { ImportarContactosPage } from "./contacts/pages/importar-contactos-page";
 import { ConectarWhatsappPage } from "./messaging/pages/conectar-whatsapp-page";
 import { BandejaPage } from "./crm/pages/bandeja-page";
+import { ContactoDetallePage } from "./crm/pages/contacto-detalle-page";
 import { ConversacionDetallePage } from "./crm/pages/conversacion-detalle-page";
 import { EmbudosPage } from "./crm/pages/embudos-page";
 import { EmbudoKanbanPage } from "./crm/pages/embudo-kanban-page";
@@ -81,6 +82,14 @@ export const AppRoutes: FC = () => (
       element={
         <ProtectedRoute>
           <ConversacionDetallePage />
+        </ProtectedRoute>
+      }
+    />
+    <Route
+      path="/crm/contactos/:contactoPublicId"
+      element={
+        <ProtectedRoute>
+          <ContactoDetallePage />
         </ProtectedRoute>
       }
     />

@@ -25,8 +25,15 @@ chequean aquí, como `ContactsService` chequea el rol administrador.
 `registrar_mensaje_entrante` no hace commit: el webhook commitea el
 lote completo. Los métodos de escritura (`responder`, `asignar`,
 `cambiar_estado`, `marcar_leido`, crear/actualizar oportunidades,
-embudos, etapas y notas) sí commitean: son una sola operación por
-petición.
+embudos, etapas y notas, eliminar notas) sí commitean: son una sola
+operación por petición.
+
+La línea de tiempo del contacto (`obtener_historial_contacto`) es una
+vista, no una tabla: une mensajes de todas sus conversaciones, notas
+y oportunidades en orden cronológico, sin duplicar datos. El evento de
+oportunidad es derivado (no hay tabla de movimientos): su fecha es la
+última actualización de la oportunidad y `es_creacion` dice si es la
+creación o una actualización posterior.
 
 El tablero de oportunidades (`listar_oportunidades`) filtra por texto
 (nombre o teléfono del contacto), etapa, asignado y usuario asignado,
@@ -60,6 +67,7 @@ from app.crm.exceptions import (
     EtapaEmbudoNoEncontradaError,
     EtapasNoCoincidenError,
     FueraDeVentanaError,
+    NotaContactoNoEncontradaError,
     OportunidadNoEncontradaError,
     PlantillaCanalNoCoincideError,
     RespuestaSinContenidoError,
@@ -75,6 +83,10 @@ from app.crm.models.oportunidad_model import Oportunidad
 from app.crm.repositories.conversacion_repository import ConversacionRepository
 from app.crm.repositories.embudo_repository import EmbudoRepository
 from app.crm.repositories.etapa_embudo_repository import EtapaEmbudoRepository
+from app.crm.repositories.historial_contacto_repository import (
+    EventoHistorial,
+    HistorialContactoRepository,
+)
 from app.crm.repositories.mensaje_repository import MensajeRepository
 from app.crm.repositories.nota_contacto_repository import NotaContactoRepository
 from app.crm.repositories.oportunidad_repository import (
@@ -93,6 +105,8 @@ from app.crm.schemas.crm_schema import (
     CrearOportunidadRequest,
     EmbudoRespuesta,
     EtapaEmbudoRespuesta,
+    EventoHistorialRespuesta,
+    HistorialContactoPaginadoRespuesta,
     MensajeRespuesta,
     NotaContactoRespuesta,
     NotasContactoPaginadasRespuesta,
@@ -151,6 +165,7 @@ class CrmService:
         conversacion_repository: ConversacionRepository,
         mensaje_repository: MensajeRepository,
         nota_contacto_repository: NotaContactoRepository,
+        historial_contacto_repository: HistorialContactoRepository,
         embudo_repository: EmbudoRepository,
         etapa_embudo_repository: EtapaEmbudoRepository,
         oportunidad_repository: OportunidadRepository,
@@ -163,6 +178,7 @@ class CrmService:
         self.conversacion_repository = conversacion_repository
         self.mensaje_repository = mensaje_repository
         self.nota_contacto_repository = nota_contacto_repository
+        self.historial_contacto_repository = historial_contacto_repository
         self.embudo_repository = embudo_repository
         self.etapa_embudo_repository = etapa_embudo_repository
         self.oportunidad_repository = oportunidad_repository
@@ -788,6 +804,7 @@ class CrmService:
                         else None
                     ),
                     creado_en=nota.creado_en,
+                    actualizado_en=nota.actualizado_en,
                 )
                 for nota in notas
             ],
@@ -818,7 +835,121 @@ class CrmService:
             cuerpo=nota.cuerpo,
             autor_public_id=autores.get(autor_usuario_id),
             creado_en=nota.creado_en,
+            actualizado_en=nota.actualizado_en,
         )
+
+    async def actualizar_nota_contacto(
+        self, contacto_public_id: UUID, nota_public_id: UUID, cuerpo: str
+    ) -> NotaContactoRespuesta:
+        """Actualizar el cuerpo de una nota. La nota debe ser del
+        contacto: una nota de otro contacto (o de otro tenant) es 404.
+        El autor no cambia: sigue siendo quien la escribió."""
+
+        contacto = await self.contacts_service.obtener_contacto(contacto_public_id)
+        nota = await self._obtener_nota_o_404(contacto.id, nota_public_id)
+        nota.cuerpo = cuerpo
+        nota = await self.nota_contacto_repository.update(nota)
+        await self.session.commit()
+        autores = await self._resolver_usuarios(
+            [nota.usuario_id] if nota.usuario_id is not None else []
+        )
+        return NotaContactoRespuesta(
+            public_id=nota.public_id,
+            cuerpo=nota.cuerpo,
+            autor_public_id=(
+                autores.get(nota.usuario_id) if nota.usuario_id is not None else None
+            ),
+            creado_en=nota.creado_en,
+            actualizado_en=nota.actualizado_en,
+        )
+
+    async def eliminar_nota_contacto(
+        self, contacto_public_id: UUID, nota_public_id: UUID
+    ) -> None:
+        """Eliminar una nota. La nota debe ser del contacto: una nota de
+        otro contacto (o de otro tenant) es 404."""
+
+        contacto = await self.contacts_service.obtener_contacto(contacto_public_id)
+        nota = await self._obtener_nota_o_404(contacto.id, nota_public_id)
+        await self.nota_contacto_repository.delete(nota)
+        await self.session.commit()
+
+    async def obtener_historial_contacto(
+        self, contacto_public_id: UUID, pagina: int, por_pagina: int
+    ) -> HistorialContactoPaginadoRespuesta:
+        """Línea de tiempo 360° del contacto, la más reciente primero:
+        mensajes de todas sus conversaciones, notas y oportunidades
+        (estas últimas como eventos derivados por creación/actualización,
+        sin tabla de movimientos). 404 si el contacto no es del tenant."""
+
+        contacto = await self.contacts_service.obtener_contacto(contacto_public_id)
+        total = await self.historial_contacto_repository.contar_por_contacto(
+            contacto.id
+        )
+        eventos = await self.historial_contacto_repository.listar_por_contacto(
+            contacto.id, por_pagina, (pagina - 1) * por_pagina
+        )
+        autores = await self._resolver_usuarios(
+            [
+                evento.autor_usuario_id
+                for evento in eventos
+                if evento.autor_usuario_id is not None
+            ]
+        )
+        return HistorialContactoPaginadoRespuesta(
+            contacto=ContactoResumen(
+                public_id=contacto.public_id,
+                telefono=contacto.telefono,
+                variables=contacto.variables,
+            ),
+            eventos=[
+                self._a_evento_historial_respuesta(evento, autores)
+                for evento in eventos
+            ],
+            total=total,
+            pagina=pagina,
+            por_pagina=por_pagina,
+        )
+
+    @staticmethod
+    def _a_evento_historial_respuesta(
+        evento: EventoHistorial, autores: dict[int, UUID]
+    ) -> EventoHistorialRespuesta:
+        return EventoHistorialRespuesta(
+            tipo=evento.tipo,
+            public_id=evento.public_id,
+            creado_en=evento.creado_en,
+            direccion=evento.direccion,
+            canal=evento.canal,
+            cuerpo=evento.cuerpo,
+            estado_mensaje=evento.estado_mensaje,
+            conversacion_public_id=evento.conversacion_public_id,
+            autor_public_id=(
+                autores.get(evento.autor_usuario_id)
+                if evento.autor_usuario_id is not None
+                else None
+            ),
+            nota_actualizado_en=evento.nota_actualizado_en,
+            oportunidad_nombre=evento.oportunidad_nombre,
+            oportunidad_valor=evento.oportunidad_valor,
+            oportunidad_moneda=evento.oportunidad_moneda,
+            oportunidad_estado=evento.oportunidad_estado,
+            etapa_nombre=evento.etapa_nombre,
+            embudo_nombre=evento.embudo_nombre,
+            embudo_public_id=evento.embudo_public_id,
+            es_creacion=evento.es_creacion,
+            oportunidad_creado_en=evento.oportunidad_creado_en,
+        )
+
+    async def _obtener_nota_o_404(
+        self, contacto_id: int, nota_public_id: UUID
+    ) -> NotaContacto:
+        nota = await self.nota_contacto_repository.obtener_por_public_id(nota_public_id)
+        if nota is None or nota.contacto_id != contacto_id:
+            raise NotaContactoNoEncontradaError(
+                "La nota no existe o no pertenece a este contacto."
+            )
+        return nota
 
     async def obtener_conversacion_de_contacto(
         self, contacto_public_id: UUID

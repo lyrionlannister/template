@@ -10,6 +10,7 @@ import type {
   EstadoConversacion,
   EtapaEmbudo,
   FiltrosOportunidades,
+  HistorialContacto,
   Mensaje,
   NotaContacto,
   NotasPaginadas,
@@ -163,6 +164,31 @@ export const useCrm = () => {
     [apiClient],
   );
 
+  const actualizarNotaContacto = useCallback(
+    (contactoPublicId: string, notaPublicId: string, cuerpo: string) =>
+      apiClient<NotaContacto>(`/crm/contactos/${contactoPublicId}/notas/${notaPublicId}`, {
+        method: "PATCH",
+        body: JSON.stringify({ cuerpo }),
+      }),
+    [apiClient],
+  );
+
+  const eliminarNotaContacto = useCallback(
+    (contactoPublicId: string, notaPublicId: string) =>
+      apiClient<null>(`/crm/contactos/${contactoPublicId}/notas/${notaPublicId}`, {
+        method: "DELETE",
+      }),
+    [apiClient],
+  );
+
+  const obtenerHistorialContacto = useCallback(
+    (contactoPublicId: string, pagina: number, porPagina: number) =>
+      apiClient<HistorialContacto>(
+        `/crm/contactos/${contactoPublicId}/historial?pagina=${pagina}&porPagina=${porPagina}`,
+      ),
+    [apiClient],
+  );
+
   const obtenerConversacionDeContacto = useCallback(
     (contactoPublicId: string) =>
       apiClient<Conversacion>(`/crm/contactos/${contactoPublicId}/conversacion`),
@@ -197,6 +223,9 @@ export const useCrm = () => {
     actualizarOportunidad,
     listarNotasContacto,
     crearNotaContacto,
+    actualizarNotaContacto,
+    eliminarNotaContacto,
+    obtenerHistorialContacto,
     obtenerConversacionDeContacto,
     moverOportunidadEtapa,
   };

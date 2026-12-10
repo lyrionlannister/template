@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FC } from "react";
 import { Link, useNavigate, useParams } from "react-router";
-import { ArrowLeft, CheckCheck, UserMinus, UserPlus } from "lucide-react";
+import { ArrowLeft, CheckCheck, History, UserMinus, UserPlus } from "lucide-react";
 import { useAuth } from "../../auth/hooks/use-auth";
 import type { Plan } from "../../auth/types/plan";
 import type { Usuario } from "../../auth/types/usuario";
@@ -214,6 +214,15 @@ export const ConversacionDetallePage: FC = () => {
                 <span className="text-ink-3 text-xs">
                   {totalMensajes} {totalMensajes === 1 ? "mensaje" : "mensajes"}
                 </span>
+                {conversacion.contacto && (
+                  <Link
+                    to={`/crm/contactos/${conversacion.contacto.publicId}`}
+                    className="inline-flex items-center gap-1 text-xs text-brand font-medium hover:underline"
+                  >
+                    <History className="size-3.5" aria-hidden />
+                    Historial del contacto
+                  </Link>
+                )}
               </div>
             </div>
             <div className="flex gap-2 flex-wrap">

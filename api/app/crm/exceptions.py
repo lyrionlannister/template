@@ -48,3 +48,8 @@ class EliminarEtapaNoPermitidaError(ValueError):
 class EtapasNoCoincidenError(ValueError):
     """La lista de etapas del reorden no coincide con las etapas del
     embudo: falta o sobra alguna, o hay repetidas."""
+
+
+class NotaContactoNoEncontradaError(ValueError):
+    """La nota no existe o no pertenece a este contacto ni a esta
+    organización."""

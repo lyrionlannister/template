@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FC } from "react";
-import { useNavigate } from "react-router";
-import { Inbox } from "lucide-react";
+import { Link, useNavigate } from "react-router";
+import { History, Inbox } from "lucide-react";
 import { useAuth } from "../../auth/hooks/use-auth";
 import type { Plan } from "../../auth/types/plan";
 import type { Usuario } from "../../auth/types/usuario";
@@ -151,11 +151,18 @@ export const BandejaPage: FC = () => {
         <>
           <div className="flex flex-col gap-2">
             {conversaciones.map((conversacion) => (
-              <button
+              <div
                 key={conversacion.publicId}
-                type="button"
+                role="button"
+                tabIndex={0}
                 onClick={() => navigate(`/crm/bandeja/${conversacion.publicId}`)}
-                className="bg-surface border border-border rounded-xl p-4 text-left hover:border-border-strong transition-colors duration-fast ease-out"
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault();
+                    navigate(`/crm/bandeja/${conversacion.publicId}`);
+                  }
+                }}
+                className="bg-surface border border-border rounded-xl p-4 text-left hover:border-border-strong transition-colors duration-fast ease-out cursor-pointer"
               >
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
@@ -182,8 +189,18 @@ export const BandejaPage: FC = () => {
                   <span className="text-ink-3 text-xs">
                     {conversacion.asignadoUsuarioPublicId ? "Asignada" : "Sin asignar"}
                   </span>
+                  {conversacion.contacto && (
+                    <Link
+                      to={`/crm/contactos/${conversacion.contacto.publicId}`}
+                      onClick={(event) => event.stopPropagation()}
+                      className="inline-flex items-center gap-1 text-xs text-brand font-medium hover:underline ml-auto"
+                    >
+                      <History className="size-3.5" aria-hidden />
+                      Historial del contacto
+                    </Link>
+                  )}
                 </div>
-              </button>
+              </div>
             ))}
           </div>
           <div className="flex items-center justify-between gap-3 mt-4">

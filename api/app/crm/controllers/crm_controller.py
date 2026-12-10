@@ -10,7 +10,11 @@ Escritura de bandeja: responder (texto libre dentro de la ventana de
 agente, cerrar/reabrir y marcar como leída.
 Escritura de oportunidades: crear y actualizar oportunidades, crear
 embudos (con sus 6 etapas por defecto) y etapas, actualizar y
-reordenar etapas, eliminar etapas vacías, y crear notas de contacto.
+reordenar etapas, eliminar etapas vacías, y crear, actualizar y
+eliminar notas de contacto.
+Lectura de historial: línea de tiempo 360° de un contacto (mensajes de
+todas sus conversaciones, notas y oportunidades como eventos
+derivados), la más reciente primero.
 """
 
 from typing import Annotated
@@ -30,6 +34,7 @@ from app.crm.exceptions import (
     EtapaEmbudoNoEncontradaError,
     EtapasNoCoincidenError,
     FueraDeVentanaError,
+    NotaContactoNoEncontradaError,
     OportunidadNoEncontradaError,
     PlantillaCanalNoCoincideError,
     RespuestaSinContenidoError,
@@ -38,6 +43,7 @@ from app.crm.exceptions import (
 )
 from app.crm.schemas.crm_schema import (
     ActualizarEtapaEmbudoRequest,
+    ActualizarNotaContactoRequest,
     ActualizarOportunidadRequest,
     AsignarConversacionRequest,
     CambiarEstadoConversacionRequest,
@@ -50,6 +56,7 @@ from app.crm.schemas.crm_schema import (
     CrearOportunidadRequest,
     EmbudoRespuesta,
     EtapaEmbudoRespuesta,
+    HistorialContactoPaginadoRespuesta,
     MensajeRespuesta,
     MoverEtapaOportunidadRequest,
     NotaContactoRespuesta,
@@ -336,6 +343,25 @@ async def listar_notas_contacto(
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(error)) from error
 
 
+@router.get(
+    "/contactos/{contacto_public_id}/historial",
+    response_model=HistorialContactoPaginadoRespuesta,
+)
+async def obtener_historial_contacto(
+    contacto_public_id: UUID,
+    sesion: SesionActual,
+    service: CrmServiceDep,
+    pagina: int = Query(default=1, ge=1),
+    por_pagina: int = Query(default=20, ge=1, le=200),
+) -> HistorialContactoPaginadoRespuesta:
+    try:
+        return await service.obtener_historial_contacto(
+            contacto_public_id, pagina, por_pagina
+        )
+    except ContactoNoEncontradoError as error:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, str(error)) from error
+
+
 @router.post(
     "/contactos/{contacto_public_id}/notas",
     response_model=NotaContactoRespuesta,
@@ -353,6 +379,48 @@ async def crear_nota_contacto(
         )
     except ContactoNoEncontradoError as error:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(error)) from error
+
+
+@router.patch(
+    "/contactos/{contacto_public_id}/notas/{nota_public_id}",
+    response_model=NotaContactoRespuesta,
+)
+async def actualizar_nota_contacto(
+    contacto_public_id: UUID,
+    nota_public_id: UUID,
+    body: ActualizarNotaContactoRequest,
+    sesion: SesionActual,
+    service: CrmServiceDep,
+) -> NotaContactoRespuesta:
+    try:
+        return await service.actualizar_nota_contacto(
+            contacto_public_id, nota_public_id, body.cuerpo
+        )
+    except (
+        ContactoNoEncontradoError,
+        NotaContactoNoEncontradaError,
+    ) as error:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, str(error)) from error
+
+
+@router.delete(
+    "/contactos/{contacto_public_id}/notas/{nota_public_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+async def eliminar_nota_contacto(
+    contacto_public_id: UUID,
+    nota_public_id: UUID,
+    sesion: SesionActual,
+    service: CrmServiceDep,
+) -> Response:
+    try:
+        await service.eliminar_nota_contacto(contacto_public_id, nota_public_id)
+    except (
+        ContactoNoEncontradoError,
+        NotaContactoNoEncontradaError,
+    ) as error:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, str(error)) from error
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.get(
